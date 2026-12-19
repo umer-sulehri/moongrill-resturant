@@ -190,9 +190,16 @@ router.get("/inventory", async (req: Request, res: Response) => {
         ? movements.filter((m) => m.branchId === null || m.branchId === branchId)
         : movements;
 
-    const wastageMovements = filteredMovements.filter(
-      (m) => m.movementType === "wastage" || m.movementType === "damage",
-    );
+    // Added up over every record, not only the newest ones sent to the screen.
+    const [wasted] = await db
+      .select({ count: sql<number>`count(*)::int`, cost: sql<number>`coalesce(sum(abs(${stockMovementsTable.totalCost})), 0)::float8` })
+      .from(stockMovementsTable)
+      .where(
+        and(
+          inArray(stockMovementsTable.movementType, ["wastage", "damage"]),
+          branchId ? or(isNull(stockMovementsTable.branchId), eq(stockMovementsTable.branchId, branchId)) : undefined,
+        ),
+      );
 
     res.json({
       items: enriched,
@@ -207,7 +214,8 @@ router.get("/inventory", async (req: Request, res: Response) => {
         expiringSoonCount: enriched.filter((i) => i.expiryStatus === "expiring_soon").length,
         expiredCount: enriched.filter((i) => i.expiryStatus === "expired").length,
         totalValuation: enriched.reduce((s, i) => s + i.stockValue, 0),
-        totalWastageCost: wastageMovements.reduce((s, m) => s + Math.abs(m.totalCost), 0),
+        totalWastageCost: wasted.cost,
+        wastageCount: wasted.count,
       },
     });
   } catch (err) {

@@ -385,6 +385,24 @@ router.post("/purchasing/orders/:id/receive", async (req: Request, res: Response
   }
 });
 
+/** The photo of the supplier's bill. It can be changed, but not swapped for a link to another site. */
+router.post("/purchasing/orders/:id/bill-photo", async (req: Request, res: Response) => {
+  try {
+    const receiptUrl = req.body?.receiptUrl;
+    if (typeof receiptUrl !== "string" || !/^\/objects\/[\w./-]{1,200}$/.test(receiptUrl) || receiptUrl.includes(".."))
+      throw new HttpError(400, "Upload the photo of the bill first.");
+    const [row] = await db
+      .update(purchaseOrdersTable)
+      .set({ receiptUrl })
+      .where(eq(purchaseOrdersTable.id, Number(req.params.id)))
+      .returning();
+    if (!row) throw new HttpError(404, "Purchase order not found");
+    res.json({ id: row.id, receiptUrl: row.receiptUrl });
+  } catch (err) {
+    fail(req, res, err, "Failed to save the bill photo");
+  }
+});
+
 router.post("/purchasing/orders/:id/cancel", async (req: Request, res: Response) => {
   try {
     const row = await db.transaction(async (tx) => {

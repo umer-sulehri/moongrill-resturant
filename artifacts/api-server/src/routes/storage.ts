@@ -5,7 +5,7 @@ import {
 } from "@workspace/api-zod";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { eq } from "drizzle-orm";
-import { db, ordersTable } from "@workspace/db";
+import { db, ordersTable, purchaseOrdersTable } from "@workspace/db";
 import { HttpError } from "../lib/httpError";
 import { can } from "../lib/session";
 import {
@@ -129,6 +129,22 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
         (req.staff?.canAccessAllBranches || req.staff?.branchId === order.branchId);
       if (!ok) {
         res.status(403).json({ error: "Only staff can open this receipt." });
+        return;
+      }
+      res.setHeader("Cache-Control", "private, no-store");
+    }
+    // Bills of suppliers are private too.
+    const [purchase] = await db
+      .select({ branchId: purchaseOrdersTable.branchId })
+      .from(purchaseOrdersTable)
+      .where(eq(purchaseOrdersTable.receiptUrl, objectPath))
+      .limit(1);
+    if (purchase) {
+      const ok =
+        can(req.staff, "purchasing.manage") &&
+        (req.staff?.canAccessAllBranches || !purchase.branchId || req.staff?.branchId === purchase.branchId);
+      if (!ok) {
+        res.status(403).json({ error: "Only staff who buy can open this bill." });
         return;
       }
       res.setHeader("Cache-Control", "private, no-store");

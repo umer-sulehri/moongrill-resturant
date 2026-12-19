@@ -469,6 +469,23 @@ test("buying: already here and paid in one step, a cancelled order adds nothing"
   assert.equal((await q("select count(*)::int n from supplier_payments where supplier_id=$1", [supplier.id]))[0].n, 2, "payments stay");
 });
 
+test("the photo of a supplier's bill is private, and only an uploaded file is accepted", async () => {
+  const item = await newItem(0);
+  const supplier = (await api("POST", "/purchasing/suppliers", { name: item.name, phone: "03001234567" }, "stock1")).body;
+  const po = (await api("POST", "/purchasing/orders", { supplierId: supplier.id, branchId: branches[0].id, collectorName: "Ali", items: [{ inventoryItemId: item.id, quantity: 1, unitCost: 10 }] }, "stock1")).body;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const link = (await api("POST", "/storage/uploads/request-url", { name: "bill.png", size: png.length, contentType: "image/png" }, "stock1")).body;
+  assert.ok((await fetch(new URL(link.uploadURL, BASE), { method: "PUT", body: png, headers: { "Content-Type": "image/png" } })).ok);
+  const add = (receiptUrl, who) => api("POST", `/purchasing/orders/${po.id}/bill-photo`, { receiptUrl }, who);
+  assert.equal((await add("https://example.com/x.png", "stock1")).status, 400);
+  assert.equal((await add(link.objectPath, "cashier1")).status, 403);
+  assert.equal((await add(link.objectPath, "stock1")).status, 200);
+  const see = (who) => fetch(`${BASE}/storage${link.objectPath}`, { headers: who ? { cookie: cookies[who] } : {} }).then((r) => r.status);
+  assert.deepEqual([await see(), await see("cashier1"), await see("stock1")], [403, 403, 200]);
+  const saved = (await api("GET", "/purchasing", undefined, "stock1")).body.purchaseOrders.find((p) => p.id === po.id);
+  assert.deepEqual([saved.receiptUrl, saved.collectorName], [link.objectPath, "Ali"]);
+});
+
 test("stores and categories: same names refused, full ones not removed, other branches closed", async () => {
   const name = `Cold ${run}`;
   const add = () => api("POST", "/inventory/categories", { name, icon: "🧊" }, "stock1");

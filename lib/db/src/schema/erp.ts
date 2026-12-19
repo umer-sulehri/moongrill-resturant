@@ -184,6 +184,8 @@ export const purchaseOrdersTable = pgTable("purchase_orders", {
   receivingStore: text("receiving_store").default("Main Store"),
   receivingStoreId: integer("receiving_store_id").references(() => storesTable.id, { onDelete: "set null" }),
   receivedBy: text("received_by"),
+  /** Photo or PDF of the supplier's own bill. */
+  receiptUrl: text("receipt_url"),
   invoiceNumber: text("invoice_number"),
   totalAmount: doublePrecision("total_amount").notNull().default(0),
   paidAmount: doublePrecision("paid_amount").notNull().default(0),
