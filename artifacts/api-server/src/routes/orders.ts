@@ -351,6 +351,9 @@ router.post("/orders", async (req: Request, res: Response) => {
         deliveryAddress: d.deliveryAddress ?? null,
         deliveryZone: d.deliveryZone ?? null,
         tableNumber: d.tableNumber ?? null,
+        tableSessionId: req.body.tableSessionId ? Number(req.body.tableSessionId) : null,
+        linkedTableName: req.body.linkedTableName ? String(req.body.linkedTableName) : null,
+        deliveryStatus: d.orderType === "delivery" ? "new" : null,
         pickupTime: d.pickupTime ?? null,
         customerNotes: d.customerNotes ?? null,
         couponCode: appliedCouponCode,
@@ -713,6 +716,7 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
           branchName: o.branchName,
           orderType: o.orderType,
           tableNumber: o.tableNumber,
+          linkedTableName: o.linkedTableName,
           customerName: o.customerName,
           status: o.status,
           elapsedMinutes: Math.max(1, Math.floor((now - new Date(o.createdAt).getTime()) / 60000)),
@@ -727,6 +731,52 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
   } catch (err) {
     req.log.error({ err }, "Failed to load kitchen tickets");
     res.status(500).json({ error: "Failed to load kitchen tickets" });
+  }
+});
+
+// ── Item-level Kitchen Status & Bump ────────────────────────────────────────
+router.patch("/orders/:id/items/:itemId/kitchen-status", async (req: Request, res: Response) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    const kitchenStatus = String(req.body.kitchenStatus || "");
+    const allowed = ["queued", "preparing", "ready", "served", "voided"];
+    if (!allowed.includes(kitchenStatus)) {
+      res.status(400).json({ error: "Invalid kitchenStatus" });
+      return;
+    }
+    const [updated] = await db
+      .update(orderItemsTable)
+      .set({ kitchenStatus })
+      .where(eq(orderItemsTable.id, itemId))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: "Order item not found" });
+      return;
+    }
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    const nextKitchenStatus = String(req.body.kitchenStatus || "ready");
+    await db
+      .update(orderItemsTable)
+      .set({ kitchenStatus: nextKitchenStatus })
+      .where(eq(orderItemsTable.orderId, orderId));
+
+    if (nextKitchenStatus === "ready" || nextKitchenStatus === "preparing") {
+      await db
+        .update(ordersTable)
+        .set({ status: nextKitchenStatus, updatedAt: new Date() })
+        .where(eq(ordersTable.id, orderId));
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
   }
 });
 

@@ -32,9 +32,16 @@ export const rolesTable = pgTable("roles", {
 });
 
 // ── 2. Suppliers & Purchasing ───────────────────────────────────────────────
+export const vendorCategoriesTable = pgTable("vendor_categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+});
+
 export const suppliersTable = pgTable("suppliers", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  category: text("category").notNull().default("General"),
   contactPerson: text("contact_person"),
   phone: text("phone").notNull(),
   email: text("email"),
@@ -46,6 +53,35 @@ export const suppliersTable = pgTable("suppliers", {
 });
 
 // ── 3. Inventory & Stock Management ─────────────────────────────────────────
+export const storesTable = pgTable("stores", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  storeType: text("store_type").notNull().default("kitchen_center"), // main | kitchen_center
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+export const rawMaterialCategoriesTable = pgTable("raw_material_categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+});
+
+export const storeStockBalancesTable = pgTable("store_stock_balances", {
+  id: serial("id").primaryKey(),
+  storeId: integer("store_id")
+    .notNull()
+    .references(() => storesTable.id, { onDelete: "cascade" }),
+  storeName: text("store_name").notNull(),
+  inventoryItemId: integer("inventory_item_id")
+    .notNull()
+    .references(() => inventoryItemsTable.id, { onDelete: "cascade" }),
+  inventoryItemName: text("inventory_item_name").notNull(),
+  quantity: doublePrecision("quantity").notNull().default(0),
+  unit: text("unit").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const inventoryItemsTable = pgTable("inventory_items", {
   id: serial("id").primaryKey(),
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
@@ -77,6 +113,8 @@ export const stockMovementsTable = pgTable("stock_movements", {
   totalCost: doublePrecision("total_cost").notNull().default(0),
   reference: text("reference"),
   reason: text("reason"),
+  fromStoreName: text("from_store_name"),
+  toStoreName: text("to_store_name"),
   actor: text("actor").default("Admin"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -120,6 +158,10 @@ export const purchaseOrdersTable = pgTable("purchase_orders", {
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
   status: text("status").notNull().default("sent"), // draft | sent | received | cancelled
   expectedDate: text("expected_date"),
+  purchaseDate: text("purchase_date"),
+  collectorName: text("collector_name"),
+  collectorPhone: text("collector_phone"),
+  receivingStore: text("receiving_store").default("Main Store"),
   invoiceNumber: text("invoice_number"),
   totalAmount: doublePrecision("total_amount").notNull().default(0),
   paidAmount: doublePrecision("paid_amount").notNull().default(0),
@@ -278,5 +320,64 @@ export const orderBillsTable = pgTable("order_bills", {
   changeDue: doublePrecision("change_due").notNull().default(0),
   notes: text("notes"),
   generatedBy: text("generated_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ── 10. Delivery Management & Customers ─────────────────────────────────────
+export const deliveryRidersTable = pgTable("delivery_riders", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
+  employeeId: integer("employee_id"),
+  name: text("name").notNull(),
+  phone: text("phone").notNull(),
+  vehicleType: text("vehicle_type").notNull().default("Bike"),
+  vehicleNumber: text("vehicle_number"),
+  status: text("status").notNull().default("available"), // available | on_delivery | off_duty
+  shiftStart: text("shift_start").default("12:00 PM"),
+  shiftEnd: text("shift_end").default("11:00 PM"),
+  zoneNames: jsonb("zone_names").$type<string[]>().notNull().default([]),
+  earningsPerDelivery: doublePrecision("earnings_per_delivery").notNull().default(150),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const deliveryZonesTable = pgTable("delivery_zones", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  areas: text("areas").notNull(),
+  deliveryFee: doublePrecision("delivery_fee").notNull().default(150),
+  minOrderAmount: doublePrecision("min_order_amount").notNull().default(500),
+  estimatedMinutes: integer("estimated_minutes").notNull().default(35),
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+export const riderCashHandoversTable = pgTable("rider_cash_handovers", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
+  riderId: integer("rider_id")
+    .notNull()
+    .references(() => deliveryRidersTable.id, { onDelete: "cascade" }),
+  riderName: text("rider_name").notNull(),
+  orderIds: jsonb("order_ids").$type<number[]>().notNull().default([]),
+  expectedAmount: doublePrecision("expected_amount").notNull().default(0),
+  handedOverAmount: doublePrecision("handed_over_amount").notNull().default(0),
+  variance: doublePrecision("variance").notNull().default(0),
+  receivedBy: text("received_by").default("Cashier"),
+  notes: text("notes"),
+  handedOverAt: timestamp("handed_over_at").defaultNow().notNull(),
+});
+
+export const customersTable = pgTable("customers", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  phone: text("phone").notNull(),
+  email: text("email"),
+  address: text("address"),
+  preferences: text("preferences"),
+  notes: text("notes"),
+  totalVisits: integer("total_visits").notNull().default(0),
+  totalOrders: integer("total_orders").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

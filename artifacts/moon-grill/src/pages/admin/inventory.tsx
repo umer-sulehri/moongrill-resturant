@@ -3,9 +3,10 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
+import { opsApi } from "@/lib/ops-api";
 import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X } from "lucide-react";
+import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X, Send, Warehouse } from "lucide-react";
 
 const CATEGORIES = ["Meat & Poultry", "Spices & Dry Goods", "Dairy & Cheese", "Produce", "Packaging", "Beverages"];
 const UNITS = ["kg", "g", "litre", "ml", "piece", "pack"];
@@ -14,7 +15,10 @@ export default function InventoryPage() {
   const { scope } = useAdminScope();
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"stock" | "movements" | "wastage">("stock");
+  const [tab, setTab] = useState<"stock" | "stores" | "movements" | "wastage">("stock");
+  const [selectedCat, setSelectedCat] = useState<string>("all");
+  const [stockOutForm, setStockOutForm] = useState({ inventoryItemId: "", toStoreName: "BarbiQ", quantity: "1", reason: "", actor: "Storekeeper" });
+  const [newRawCat, setNewRawCat] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [moveModal, setMoveModal] = useState<{ itemId: number; itemName: string; unit: string; defaultType: string } | null>(null);
@@ -187,9 +191,10 @@ export default function InventoryPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-4">
+      <div className="flex flex-wrap gap-2 mb-4">
         {[
-          { id: "stock", label: `Ingredients & Stock (${items.length})` },
+          { id: "stock", label: `Raw Materials & Ledger (${items.length})` },
+          { id: "stores", label: "Stores & 8 Kitchen Centers (Stock Out)" },
           { id: "movements", label: `Stock In / Out Ledger (${movements.length})` },
           { id: "wastage", label: `Wastage & Damage (${wastageList.length})` },
         ].map((t) => (
@@ -207,8 +212,160 @@ export default function InventoryPage() {
 
       {isLoading ? (
         <div className="p-10 text-center text-muted-foreground">Loading inventory...</div>
+      ) : tab === "stores" ? (
+        <div className="grid lg:grid-cols-[420px_1fr] gap-5">
+          <Panel title="Stock Out — Issue from Main Store to Center">
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">Raw Material *</label>
+                <select
+                  value={stockOutForm.inventoryItemId}
+                  onChange={(e) => setStockOutForm({ ...stockOutForm, inventoryItemId: e.target.value })}
+                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
+                >
+                  <option value="">Select raw material...</option>
+                  {items
+                  .filter((it) => selectedCat === "all" || it.category === selectedCat)
+                  .map((it) => (
+                    <option key={it.id} value={it.id}>{it.name} ({it.currentStock} {it.unit} in Main Store)</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Destination Kitchen / Center *</label>
+                <select
+                  value={stockOutForm.toStoreName}
+                  onChange={(e) => setStockOutForm({ ...stockOutForm, toStoreName: e.target.value })}
+                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
+                >
+                  {((data as unknown as { stores?: Array<{ id: number; name: string; storeType: string }> })?.stores ?? [
+                    { id: 2, name: "BarbiQ", storeType: "kitchen_center" },
+                    { id: 3, name: "Fast Food", storeType: "kitchen_center" },
+                    { id: 4, name: "Chinese", storeType: "kitchen_center" },
+                    { id: 5, name: "Pakistani", storeType: "kitchen_center" },
+                    { id: 6, name: "Tandoor", storeType: "kitchen_center" },
+                    { id: 7, name: "Bar", storeType: "kitchen_center" },
+                    { id: 8, name: "Pakwan Center", storeType: "kitchen_center" },
+                    { id: 9, name: "Continental", storeType: "kitchen_center" },
+                  ])
+                    .filter((s) => s.storeType !== "main")
+                    .map((s) => (
+                      <option key={s.id} value={s.name}>{s.name}</option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-medium mb-1">Quantity *</label>
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    value={stockOutForm.quantity}
+                    onChange={(e) => setStockOutForm({ ...stockOutForm, quantity: e.target.value })}
+                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Issued By</label>
+                  <input
+                    value={stockOutForm.actor}
+                    onChange={(e) => setStockOutForm({ ...stockOutForm, actor: e.target.value })}
+                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Reason / Note</label>
+                <input
+                  value={stockOutForm.reason}
+                  onChange={(e) => setStockOutForm({ ...stockOutForm, reason: e.target.value })}
+                  placeholder="e.g. Evening dinner prep"
+                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
+                />
+              </div>
+              <button
+                disabled={!stockOutForm.inventoryItemId || Number(stockOutForm.quantity) <= 0}
+                onClick={async () => {
+                  try {
+                    await opsApi.stockOutToCenter({
+                      inventoryItemId: Number(stockOutForm.inventoryItemId),
+                      fromStoreName: "Main Store",
+                      toStoreName: stockOutForm.toStoreName,
+                      quantity: Number(stockOutForm.quantity),
+                      reason: stockOutForm.reason || `Issued to ${stockOutForm.toStoreName}`,
+                      actor: stockOutForm.actor,
+                    });
+                    qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
+                    setStockOutForm({ ...stockOutForm, quantity: "1", reason: "" });
+                    toast({ title: `Issued to ${stockOutForm.toStoreName}` });
+                  } catch (e) {
+                    toast({ title: "Stock out failed", description: (e as Error).message, variant: "destructive" });
+                  }
+                }}
+                className="w-full rounded-lg bg-primary text-primary-foreground py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" /> Issue Stock to {stockOutForm.toStoreName}
+              </button>
+            </div>
+          </Panel>
+          <Panel title="Store & Kitchen Center Balances (Main Store + 8 Centers)">
+            <div className="divide-y">
+              {((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).length === 0 ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">
+                  <Warehouse className="h-8 w-8 mx-auto mb-2 text-muted-foreground/60" />
+                  No stock issued to centers yet. Use the form on the left to issue raw materials to BarbiQ, Fast Food, Chinese, Pakistani, Tandoor, Bar, Pakwan Center, or Continental.
+                </div>
+              ) : (
+                ((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).map((b) => (
+                  <div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="rounded bg-primary/10 text-primary px-2 py-0.5 font-semibold mr-2">{b.storeName}</span>
+                      <span className="font-medium">{b.inventoryItemName}</span>
+                    </div>
+                    <span className="font-mono font-bold">{b.quantity} {b.unit}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </Panel>
+        </div>
       ) : tab === "stock" ? (
-        <Panel title="All Products & Ingredients (Auto-deducted on Recipe Sales)">
+        <Panel
+          title="All Raw Materials & Ledger"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedCat}
+                onChange={(e) => setSelectedCat(e.target.value)}
+                className="h-8 rounded-md border bg-background px-2 text-xs"
+              >
+                <option value="all">All Categories</option>
+                {Array.from(new Set([...CATEGORIES, ...items.map((i) => i.category)])).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <input
+                value={newRawCat}
+                onChange={(e) => setNewRawCat(e.target.value)}
+                placeholder="New category..."
+                className="h-8 w-32 rounded-md border bg-background px-2 text-xs"
+              />
+              <button
+                onClick={async () => {
+                  if (!newRawCat.trim()) return;
+                  await opsApi.createRawCategory({ name: newRawCat.trim() });
+                  setNewRawCat("");
+                  qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
+                  toast({ title: "Category added" });
+                }}
+                className="h-8 rounded-md border px-2.5 text-xs font-medium hover:bg-muted"
+              >
+                + Cat
+              </button>
+            </div>
+          }
+        >
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-muted/50 text-muted-foreground border-b">
@@ -224,7 +381,9 @@ export default function InventoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {items.map((it) => (
+                {items
+                  .filter((it) => selectedCat === "all" || it.category === selectedCat)
+                  .map((it) => (
                   <tr key={it.id} className="hover:bg-muted/30">
                     <td className="px-4 py-3">
                       <p className="font-medium text-foreground">{it.name}</p>

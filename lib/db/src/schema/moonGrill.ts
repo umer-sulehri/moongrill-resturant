@@ -74,11 +74,24 @@ export const menuCategoriesTable = pgTable("menu_categories", {
   isPublished: boolean("is_published").notNull().default(true),
 });
 
+export const menuSubcategoriesTable = pgTable("menu_subcategories", {
+  id: serial("id").primaryKey(),
+  categoryId: integer("category_id")
+    .notNull()
+    .references(() => menuCategoriesTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  description: text("description"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isPublished: boolean("is_published").notNull().default(true),
+});
+
 export const menuItemsTable = pgTable("menu_items", {
   id: serial("id").primaryKey(),
   categoryId: integer("category_id")
     .notNull()
     .references(() => menuCategoriesTable.id, { onDelete: "cascade" }),
+  subcategoryId: integer("subcategory_id").references(() => menuSubcategoriesTable.id, { onDelete: "set null" }),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   sku: text("sku"),
@@ -111,6 +124,7 @@ export const menuVariantsTable = pgTable("menu_variants", {
 export const addonGroupsTable = pgTable("addon_groups", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  groupType: text("group_type").notNull().default("addon"), // modifier | addon
   description: text("description"),
   isRequired: boolean("is_required").notNull().default(false),
   minSelect: integer("min_select").notNull().default(0),
@@ -187,10 +201,20 @@ export const ordersTable = pgTable("orders", {
   deliveryAddress: text("delivery_address"),
   deliveryZone: text("delivery_zone"),
   tableNumber: text("table_number"),
+  tableSessionId: integer("table_session_id"),
+  linkedTableName: text("linked_table_name"),
   pickupTime: text("pickup_time"),
   customerNotes: text("customer_notes"),
   internalNotes: text("internal_notes"),
   assignedStaff: text("assigned_staff"),
+  deliveryRiderId: integer("delivery_rider_id"),
+  deliveryRiderName: text("delivery_rider_name"),
+  deliveryStatus: text("delivery_status"),
+  codCollected: boolean("cod_collected").notNull().default(false),
+  codHandedOver: boolean("cod_handed_over").notNull().default(false),
+  dispatchedAt: timestamp("dispatched_at"),
+  deliveredAt: timestamp("delivered_at"),
+  deliveryFailureReason: text("delivery_failure_reason"),
   couponCode: text("coupon_code"),
   receiptUrl: text("receipt_url"),
   transactionRef: text("transaction_ref"),
@@ -219,7 +243,28 @@ export const orderItemsTable = pgTable("order_items", {
   lineTotal: doublePrecision("line_total").notNull(),
   specialInstructions: text("special_instructions"),
   kitchenStation: text("kitchen_station").notNull().default("Main Kitchen"),
+  kitchenStatus: text("kitchen_status").notNull().default("queued"), // queued | preparing | ready | served | voided
+  batchNumber: integer("batch_number").notNull().default(1),
   addons: jsonb("addons").$type<OrderAddonSnapshotData[]>().notNull().default([]),
+});
+
+export const restaurantFloorsTable = pgTable("restaurant_floors", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id")
+    .notNull()
+    .references(() => branchesTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const restaurantAreasTable = pgTable("restaurant_areas", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id")
+    .notNull()
+    .references(() => branchesTable.id, { onDelete: "cascade" }),
+  floorId: integer("floor_id").references(() => restaurantFloorsTable.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
 });
 
 export const restaurantTablesTable = pgTable("restaurant_tables", {
@@ -228,11 +273,53 @@ export const restaurantTablesTable = pgTable("restaurant_tables", {
     .notNull()
     .references(() => branchesTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
+  floorName: text("floor_name").notNull().default("Ground Floor"),
   section: text("section").notNull(),
   capacity: integer("capacity").notNull(),
   shape: text("shape").notNull().default("rectangle"),
   status: text("status").notNull().default("available"),
   waiterName: text("waiter_name"),
+  posX: integer("pos_x").notNull().default(40),
+  posY: integer("pos_y").notNull().default(40),
+  width: integer("width").notNull().default(116),
+  height: integer("height").notNull().default(84),
+  rotation: integer("rotation").notNull().default(0),
+  mergedIntoTableId: integer("merged_into_table_id"),
+  activeSessionId: integer("active_session_id"),
+});
+
+export const tableSessionsTable = pgTable("table_sessions", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id")
+    .notNull()
+    .references(() => branchesTable.id, { onDelete: "cascade" }),
+  tableId: integer("table_id")
+    .notNull()
+    .references(() => restaurantTablesTable.id, { onDelete: "cascade" }),
+  tableName: text("table_name").notNull(),
+  waiterName: text("waiter_name"),
+  guestName: text("guest_name").default("Walk-in Guest"),
+  guestCount: integer("guest_count").notNull().default(2),
+  status: text("status").notNull().default("active"), // active | bill_requested | cleaning | closed
+  dineInOrderId: integer("dine_in_order_id"),
+  notes: text("notes"),
+  openedAt: timestamp("opened_at").defaultNow().notNull(),
+  closedAt: timestamp("closed_at"),
+});
+
+export const tableHistoryTable = pgTable("table_history", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id")
+    .notNull()
+    .references(() => branchesTable.id, { onDelete: "cascade" }),
+  tableId: integer("table_id")
+    .notNull()
+    .references(() => restaurantTablesTable.id, { onDelete: "cascade" }),
+  tableName: text("table_name").notNull(),
+  action: text("action").notNull(),
+  details: text("details"),
+  actor: text("actor").default("Staff"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const reservationsTable = pgTable("reservations", {

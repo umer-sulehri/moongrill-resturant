@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useGetBranchMenu, getGetBranchMenuQueryKey, useListTables, getListTablesQueryKey,
   useCreateOrder, getListOrdersQueryKey, useListOrders, useListReservations, getListReservationsQueryKey,
@@ -8,11 +8,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Minus, Plus, Trash2, Search, Lock, AlertTriangle, ChevronLeft, Sparkles, UtensilsCrossed } from "lucide-react";
+import { Minus, Plus, Trash2, Search, Lock, AlertTriangle, ChevronLeft, Sparkles, UtensilsCrossed, ShoppingBag, CheckCircle2 } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { ItemCustomizer, type CustomizedLine } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
+import { opsApi } from "@/lib/ops-api";
 import { img, pkr, uid, errMsg, METHOD_LABEL } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -63,18 +64,30 @@ export default function POS() {
 
   // Category-first flow: null = show Category Cards first!
   const [cat, setCat] = useState<number | null>(null);
+  const [subcat, setSubcat] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<CustomerMenuItem | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
-  const [type, setType] = useState<OrderCreateInputOrderType>("dine_in");
+  const [type, setType] = useState<OrderCreateInputOrderType>(() =>
+    initialParams.get("mode") === "takeaway" ? "pickup" : "dine_in",
+  );
   const [table, setTable] = useState(() => initialParams.get("table") ?? "");
   const [appendOrderId, setAppendOrderId] = useState<string>("");
-  const [packAsTakeAway, setPackAsTakeAway] = useState(false);
+  const [packAsTakeAway, setPackAsTakeAway] = useState(() => initialParams.get("mode") === "takeaway");
   const [name, setName] = useState(() => initialParams.get("guest") || "Walk-in Guest");
   const [phone, setPhone] = useState(() => initialParams.get("phone") || "");
   const [addr, setAddr] = useState("");
   const [zone, setZone] = useState("");
   const [pay, setPay] = useState<OrderCreateInputPaymentMethod>("cash_at_restaurant");
+
+  const { data: subcategories = [] } = useQuery({
+    queryKey: ["menu", "subcategories"],
+    queryFn: () => opsApi.listSubcategories(),
+  });
+  const activeSubcategories = useMemo(
+    () => (cat !== null ? subcategories.filter((s) => s.categoryId === cat) : []),
+    [subcategories, cat],
+  );
 
   const selectedBookedInfo = !appendOrderId && type === "dine_in" && table ? bookedTableInfo.get(table) ?? null : null;
   const isBlockedByBookedTable = Boolean(selectedBookedInfo);
@@ -102,8 +115,12 @@ export default function POS() {
       return all.filter((i) => i.name.toLowerCase().includes(q.trim().toLowerCase()));
     }
     if (cat === null) return [];
-    return all.filter((i) => i.categoryId === cat);
-  }, [data, cat, q]);
+    return all.filter((i) => {
+      if (i.categoryId !== cat) return false;
+      if (subcat !== null && (i as CustomerMenuItem & { subcategoryId?: number | null }).subcategoryId !== subcat) return false;
+      return true;
+    });
+  }, [data, cat, subcat, q]);
 
   const sub = lines.reduce((a, l) => a + l.unitPrice * l.quantity, 0);
 
@@ -244,11 +261,52 @@ export default function POS() {
             </div>
           )}
 
+          {/* Step-by-step POS Progress Strip */}
+          <div className="grid grid-cols-4 gap-2 bg-card border rounded-xl p-2 text-[11px]">
+            {[
+              { n: 1, label: "Service & Table", done: type !== "dine_in" || Boolean(table) || Boolean(appendOrderId) },
+              { n: 2, label: "Category", done: cat !== null || Boolean(q.trim()) },
+              { n: 3, label: "Item & Options", done: lines.length > 0 },
+              { n: 4, label: "Review & Send", done: false },
+            ].map((s) => (
+              <div
+                key={s.n}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium border",
+                  s.done ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-secondary/40 border-transparent text-muted-foreground",
+                )}
+              >
+                {s.done ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <span className="h-4 w-4 rounded-full bg-primary/15 text-primary text-[10px] font-bold flex items-center justify-center shrink-0">
+                    {s.n}
+                  </span>
+                )}
+                <span className="truncate">{s.label}</span>
+              </div>
+            ))}
+          </div>
+
+          {type === "pickup" && table && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex items-center gap-2">
+                <ShoppingBag className="h-4 w-4 text-amber-700 shrink-0" />
+                <span>
+                  <strong>Separate Takeaway Order</strong> for <strong>Table {table}</strong> — creates its own pickup order &amp; receipt without merging into the dine-in bill.
+                </span>
+              </div>
+              <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => { setType("dine_in"); setPackAsTakeAway(false); }}>
+                Switch to Dine-In
+              </Button>
+            </div>
+          )}
+
           {/* Top Bar: Step Indicator + Search */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-card border rounded-xl p-3">
             <div className="flex items-center gap-2">
               {cat !== null && !q.trim() && (
-                <Button size="sm" variant="outline" onClick={() => setCat(null)} className="h-8 text-xs">
+                <Button size="sm" variant="outline" onClick={() => { setCat(null); setSubcat(null); }} className="h-8 text-xs">
                   <ChevronLeft className="h-3.5 w-3.5 mr-1" /> All Categories
                 </Button>
               )}
@@ -284,7 +342,7 @@ export default function POS() {
               {categoriesWithCount.map((c) => (
                 <button
                   key={c.id}
-                  onClick={() => setCat(c.id)}
+                  onClick={() => { setCat(c.id); setSubcat(null); }}
                   data-testid={`pos-cat-${c.id}`}
                   className="group rounded-xl border bg-card overflow-hidden text-left hover:border-primary hover:shadow-md transition-all"
                 >
@@ -311,13 +369,41 @@ export default function POS() {
                   {categoriesWithCount.map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => setCat(c.id)}
+                      onClick={() => { setCat(c.id); setSubcat(null); }}
                       className={cn(
                         "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors",
                         cat === c.id ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted",
                       )}
                     >
                       {c.name} ({c.count})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Subcategory Pills */}
+              {activeSubcategories.length > 0 && !q.trim() && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-card border rounded-xl p-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground px-2">Subcategory:</span>
+                  <button
+                    onClick={() => setSubcat(null)}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 text-xs font-medium border",
+                      subcat === null ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-secondary",
+                    )}
+                  >
+                    All
+                  </button>
+                  {activeSubcategories.map((sc) => (
+                    <button
+                      key={sc.id}
+                      onClick={() => setSubcat(sc.id)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-xs font-medium border",
+                        subcat === sc.id ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-secondary",
+                      )}
+                    >
+                      {sc.name}
                     </button>
                   ))}
                 </div>

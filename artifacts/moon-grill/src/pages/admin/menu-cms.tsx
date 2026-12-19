@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useListCategories, getListCategoriesQueryKey, useCreateCategory, useUpdateCategory, useDeleteCategory,
   useListMenuItems, getListMenuItemsQueryKey, useCreateMenuItem, useUpdateMenuItem, useDeleteMenuItem,
@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Upload, X } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useFileUpload } from "@/lib/upload";
+import { opsApi } from "@/lib/ops-api";
 import { img, pkr, slugify, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -313,13 +314,86 @@ function AddonGroups() {
   );
 }
 
+/* ---------------- Subcategories ---------------- */
+function Subcategories() {
+  const { data: cats = [] } = useListCategories();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { data: subs = [], isLoading } = useQuery({
+    queryKey: ["menu", "subcategories"],
+    queryFn: () => opsApi.listSubcategories(),
+  });
+  const [catId, setCatId] = useState<number>(0);
+  const [name, setName] = useState("");
+  const createSub = useMutation({
+    mutationFn: () => opsApi.createSubcategory({ categoryId: catId || cats[0]?.id || 1, name }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["menu", "subcategories"] });
+      setName("");
+      toast({ title: "Subcategory added" });
+    },
+    onError: (e: unknown) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
+  });
+  const delSub = useMutation({
+    mutationFn: (id: number) => opsApi.deleteSubcategory(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["menu", "subcategories"] }),
+  });
+  const catMap = new Map(cats.map((c) => [c.id, c.name]));
+
+  return (
+    <Panel title={`Subcategories (${subs.length})`}>
+      <div className="p-4 border-b flex flex-wrap gap-2 items-center">
+        <select
+          value={catId || cats[0]?.id || ""}
+          onChange={(e) => setCatId(Number(e.target.value))}
+          className="h-9 rounded-md border bg-background px-3 text-sm"
+        >
+          {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <Input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Pizza, Burgers, Sandwiches, Karahi, Biryani"
+          className="max-w-xs h-9"
+        />
+        <Button size="sm" onClick={() => name.trim() && createSub.mutate()} disabled={createSub.isPending || !name.trim()}>
+          <Plus className="h-4 w-4 mr-1" /> Add Subcategory
+        </Button>
+      </div>
+      <div className="divide-y">
+        {isLoading && <Skeleton className="h-32 m-4" />}
+        {subs.length === 0 && !isLoading && (
+          <p className="p-6 text-sm text-muted-foreground text-center">No subcategories yet. Add Pizza, Burgers, Karahi, Biryani, etc.</p>
+        )}
+        {subs.map((s) => (
+          <div key={s.id} className="flex items-center justify-between px-5 py-2.5 text-sm">
+            <div>
+              <p className="font-medium">{s.name}</p>
+              <p className="text-xs text-muted-foreground">Category: {catMap.get(s.categoryId) ?? `#${s.categoryId}`}</p>
+            </div>
+            <Button size="icon" variant="ghost" className="text-destructive" onClick={() => delSub.mutate(s.id)}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
 export default function MenuCMS() {
   return (
     <AdminLayout title="Menu CMS">
       <Tabs defaultValue="products">
-        <TabsList className="mb-4 bg-card border"><TabsTrigger value="products">Products</TabsTrigger><TabsTrigger value="categories">Categories</TabsTrigger><TabsTrigger value="addons">Add-on Groups</TabsTrigger></TabsList>
+        <TabsList className="mb-4 bg-card border flex-wrap h-auto">
+          <TabsTrigger value="products">Menu Items & Variants</TabsTrigger>
+          <TabsTrigger value="categories">Categories</TabsTrigger>
+          <TabsTrigger value="subcategories">Subcategories</TabsTrigger>
+          <TabsTrigger value="addons">Modifiers & Add-on Groups</TabsTrigger>
+        </TabsList>
         <TabsContent value="products"><Products /></TabsContent>
         <TabsContent value="categories"><Categories /></TabsContent>
+        <TabsContent value="subcategories"><Subcategories /></TabsContent>
         <TabsContent value="addons"><AddonGroups /></TabsContent>
       </Tabs>
     </AdminLayout>

@@ -3,6 +3,7 @@ import { eq, desc, asc } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   db,
+  vendorCategoriesTable,
   suppliersTable,
   purchaseOrdersTable,
   supplierPaymentsTable,
@@ -16,6 +17,7 @@ const router: IRouter = Router();
 
 const CreateSupplierSchema = z.object({
   name: z.string().min(1),
+  category: z.string().optional(),
   contactPerson: z.string().nullable().optional(),
   phone: z.string().min(5),
   email: z.string().nullable().optional(),
@@ -28,6 +30,10 @@ const CreatePOSchema = z.object({
   supplierId: z.number().int(),
   branchId: z.number().int().nullable().optional(),
   expectedDate: z.string().nullable().optional(),
+  purchaseDate: z.string().nullable().optional(),
+  collectorName: z.string().nullable().optional(),
+  collectorPhone: z.string().nullable().optional(),
+  receivingStore: z.string().nullable().optional(),
   invoiceNumber: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   items: z
@@ -57,10 +63,23 @@ router.get("/purchasing", async (req: Request, res: Response) => {
     await ensureErpSeeded();
     const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
 
-    const [suppliers, pos, payments] = await Promise.all([
+    const existingVCats = await db.select().from(vendorCategoriesTable);
+    if (existingVCats.length === 0) {
+      await db.insert(vendorCategoriesTable).values([
+        { name: "Meat & Poultry" },
+        { name: "Dairy & Milk" },
+        { name: "Produce & Vegetables" },
+        { name: "Spices & Dry Goods" },
+        { name: "Beverages & Bar" },
+        { name: "Packaging & Disposables" },
+      ]);
+    }
+
+    const [suppliers, pos, payments, vendorCategories] = await Promise.all([
       db.select().from(suppliersTable).orderBy(asc(suppliersTable.name)),
       db.select().from(purchaseOrdersTable).orderBy(desc(purchaseOrdersTable.createdAt)),
       db.select().from(supplierPaymentsTable).orderBy(desc(supplierPaymentsTable.paidAt)),
+      db.select().from(vendorCategoriesTable).orderBy(asc(vendorCategoriesTable.name)),
     ]);
 
     const filteredPos =
@@ -82,6 +101,7 @@ router.get("/purchasing", async (req: Request, res: Response) => {
     });
 
     res.json({
+      vendorCategories,
       suppliers: supplierStats,
       purchaseOrders: filteredPos.map((p) => ({
         ...p,
@@ -106,6 +126,20 @@ router.get("/purchasing", async (req: Request, res: Response) => {
   } catch (err) {
     req.log.error({ err }, "Failed to fetch purchasing data");
     res.status(500).json({ error: "Failed to load purchasing data" });
+  }
+});
+
+router.post("/purchasing/vendor-categories", async (req: Request, res: Response) => {
+  try {
+    const name = String(req.body.name || "").trim();
+    if (!name) { res.status(400).json({ error: "Category name is required" }); return; }
+    const [row] = await db
+      .insert(vendorCategoriesTable)
+      .values({ name, description: req.body.description || null })
+      .returning();
+    res.status(201).json(row);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
   }
 });
 
@@ -172,6 +206,10 @@ router.post("/purchasing/orders", async (req: Request, res: Response) => {
         branchId: d.branchId ?? null,
         status: "sent",
         expectedDate: d.expectedDate ?? null,
+        purchaseDate: d.purchaseDate ?? new Date().toISOString().slice(0, 10),
+        collectorName: d.collectorName ?? null,
+        collectorPhone: d.collectorPhone ?? null,
+        receivingStore: d.receivingStore ?? "Main Store",
         invoiceNumber: d.invoiceNumber ?? null,
         totalAmount,
         paidAmount: 0,

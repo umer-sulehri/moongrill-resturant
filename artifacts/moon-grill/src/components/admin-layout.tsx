@@ -24,6 +24,7 @@ import {
   Receipt,
   LogOut,
   KeyRound,
+  Bike,
 } from "lucide-react";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
@@ -44,6 +45,7 @@ const NAV: NavItem[] = [
   { href: "/admin/billing", l: "Order Billing", i: Receipt, perm: "orders.view", group: "Operations" },
   { href: "/admin/pos", l: "POS Terminal", i: Calculator, perm: "pos.use", group: "Operations" },
   { href: "/admin/kitchen", l: "Kitchen Display", i: ChefHat, perm: "kitchen.view", group: "Operations" },
+  { href: "/admin/delivery", l: "Delivery & Riders", i: Bike, perm: "orders.view", group: "Operations" },
   { href: "/admin/reservations", l: "Floor & Bookings", i: CalendarDays, perm: "reservations.manage", group: "Operations" },
 
   { href: "/admin/inventory", l: "Inventory & Stock", i: Package, perm: "inventory.view", group: "ERP & Supply" },

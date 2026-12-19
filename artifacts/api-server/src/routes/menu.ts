@@ -4,6 +4,7 @@ import {
   db,
   branchesTable,
   menuCategoriesTable,
+  menuSubcategoriesTable,
   menuItemsTable,
   menuVariantsTable,
   addonGroupsTable,
@@ -366,6 +367,84 @@ router.delete("/menu/categories/:id", async (req: Request, res: Response) => {
   }
 });
 
+// ── Subcategories CRUD ──────────────────────────────────────────────────────
+router.get("/menu/subcategories", async (req: Request, res: Response) => {
+  try {
+    await ensureSeeded();
+    const categoryId = req.query.categoryId ? Number(req.query.categoryId) : undefined;
+    const rows = await db
+      .select()
+      .from(menuSubcategoriesTable)
+      .where(categoryId ? eq(menuSubcategoriesTable.categoryId, categoryId) : undefined)
+      .orderBy(asc(menuSubcategoriesTable.sortOrder), asc(menuSubcategoriesTable.id));
+    res.json(rows);
+  } catch (err) {
+    req.log.error({ err }, "Failed to list subcategories");
+    res.status(500).json({ error: "Failed to list subcategories" });
+  }
+});
+
+router.post("/menu/subcategories", async (req: Request, res: Response) => {
+  try {
+    await ensureSeeded();
+    const b = req.body;
+    const name = String(b.name || "").trim();
+    const categoryId = Number(b.categoryId);
+    if (!name || !categoryId) {
+      res.status(400).json({ error: "categoryId and name are required" });
+      return;
+    }
+    const slug = String(b.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    const [created] = await db
+      .insert(menuSubcategoriesTable)
+      .values({
+        categoryId,
+        name,
+        slug,
+        description: b.description ?? null,
+        sortOrder: Number(b.sortOrder ?? 0),
+        isPublished: b.isPublished ?? true,
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (err) {
+    req.log.error({ err }, "Failed to create subcategory");
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.patch("/menu/subcategories/:id", async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const b = req.body;
+    const updates: Record<string, unknown> = {};
+    if (b.categoryId !== undefined) updates.categoryId = Number(b.categoryId);
+    if (b.name !== undefined) updates.name = b.name;
+    if (b.slug !== undefined) updates.slug = b.slug;
+    if (b.description !== undefined) updates.description = b.description;
+    if (b.sortOrder !== undefined) updates.sortOrder = Number(b.sortOrder);
+    if (b.isPublished !== undefined) updates.isPublished = Boolean(b.isPublished);
+    const [updated] = await db
+      .update(menuSubcategoriesTable)
+      .set(updates)
+      .where(eq(menuSubcategoriesTable.id, id))
+      .returning();
+    if (!updated) { res.status(404).json({ error: "Subcategory not found" }); return; }
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.delete("/menu/subcategories/:id", async (req: Request, res: Response) => {
+  try {
+    await db.delete(menuSubcategoriesTable).where(eq(menuSubcategoriesTable.id, Number(req.params.id)));
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
 // ── Menu Items CRUD ─────────────────────────────────────────────────────────
 router.get("/menu/items", async (req: Request, res: Response) => {
   try {
@@ -393,6 +472,7 @@ router.post("/menu/items", async (req: Request, res: Response) => {
       .insert(menuItemsTable)
       .values({
         categoryId: d.categoryId,
+        subcategoryId: req.body.subcategoryId ? Number(req.body.subcategoryId) : null,
         name: d.name,
         slug: d.slug,
         sku: d.sku ?? null,
@@ -504,6 +584,9 @@ router.patch("/menu/items/:id", async (req: Request, res: Response) => {
     if (d.dietaryTags !== undefined) itemUpdates.dietaryTags = d.dietaryTags;
     if (d.allergens !== undefined) itemUpdates.allergens = d.allergens;
     if (d.sortOrder !== undefined) itemUpdates.sortOrder = d.sortOrder;
+    if (req.body.subcategoryId !== undefined) {
+      itemUpdates.subcategoryId = req.body.subcategoryId ? Number(req.body.subcategoryId) : null;
+    }
 
     if (Object.keys(itemUpdates).length > 0) {
       const [updated] = await db
@@ -630,6 +713,7 @@ router.post("/menu/addon-groups", async (req: Request, res: Response) => {
       .insert(addonGroupsTable)
       .values({
         name: d.name,
+        groupType: req.body.groupType === "modifier" ? "modifier" : "addon",
         description: d.description ?? null,
         isRequired: d.isRequired,
         minSelect: d.minSelect,
@@ -679,6 +763,7 @@ router.patch("/menu/addon-groups/:id", async (req: Request, res: Response) => {
     if (d.isRequired !== undefined) updates.isRequired = d.isRequired;
     if (d.minSelect !== undefined) updates.minSelect = d.minSelect;
     if (d.maxSelect !== undefined) updates.maxSelect = d.maxSelect;
+    if (req.body.groupType !== undefined) updates.groupType = req.body.groupType === "modifier" ? "modifier" : "addon";
 
     let group;
     if (Object.keys(updates).length > 0) {

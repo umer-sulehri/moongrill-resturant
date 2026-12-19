@@ -20,6 +20,7 @@ import Kitchen from '@/pages/admin/kitchen';
 import MenuCMS from '@/pages/admin/menu-cms';
 import Branches from '@/pages/admin/branches';
 import AdminReservations from '@/pages/admin/reservations';
+import DeliveryPage from '@/pages/admin/delivery';
 import CMS from '@/pages/admin/cms';
 import InventoryPage from '@/pages/admin/inventory';
 import RecipesPage from '@/pages/admin/recipes';
@@ -50,6 +51,7 @@ function Router() {
         <Route path="/admin/menu" component={MenuCMS} />
         <Route path="/admin/branches" component={Branches} />
         <Route path="/admin/reservations" component={AdminReservations} />
+        <Route path="/admin/delivery" component={DeliveryPage} />
         <Route path="/admin/cms" component={CMS} />
         <Route path="/admin/inventory" component={InventoryPage} />
         <Route path="/admin/recipes" component={RecipesPage} />

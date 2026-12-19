@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useLocation } from "wouter";
-import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   useListTables, getListTablesQueryKey, useCreateTable, useUpdateTable,
   useListReservations, getListReservationsQueryKey, useCreateReservation, useUpdateReservation,
@@ -11,11 +11,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Plus, Users, Pencil, Trash2, Layers, LayoutGrid, CalendarCheck, UtensilsCrossed } from "lucide-react";
+import { Plus, Users, Pencil, Trash2, Layers, LayoutGrid, CalendarCheck, UtensilsCrossed, ShoppingBag, ArrowRightLeft, GitMerge, Split, BarChart3, UserCheck, Move } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
+import { opsApi } from "@/lib/ops-api";
 import { STATUS_TONE, label, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -37,10 +38,26 @@ export default function AdminReservations() {
   const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const [tab, setTab] = useState<"floors" | "tables" | "bookings">("tables");
+  const [tab, setTab] = useState<"floors" | "floorplan" | "tables" | "bookings" | "customers" | "reports">("tables");
   const [customFloors, setCustomFloors] = useState<string[]>([]);
   const [newFloorName, setNewFloorName] = useState("");
   const [selectedFloorFilter, setSelectedFloorFilter] = useState<string>("all");
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [transferModal, setTransferModal] = useState<{ table: RestaurantTable; mode: "transfer" | "merge" } | null>(null);
+  const [targetTableId, setTargetTableId] = useState<string>("");
+  const [custModal, setCustModal] = useState(false);
+  const [custForm, setCustForm] = useState({ name: "", phone: "", email: "", preferences: "", notes: "" });
+
+  const { data: floorsData } = useQuery({
+    queryKey: ["floors", branchId],
+    queryFn: () => opsApi.getFloorsData(branchId),
+    enabled: !!scope,
+  });
+  const { data: customers = [] } = useQuery({
+    queryKey: ["customers", branchId],
+    queryFn: () => opsApi.listCustomers(branchId),
+    enabled: !!scope,
+  });
 
   const tp = { branchId };
   const { data: tables = [], isLoading: tl } = useListTables(tp, {
@@ -249,27 +266,115 @@ export default function AdminReservations() {
         </div>
       </div>
 
-      {/* Separate Management Tabs: Floors | Tables | Bookings */}
+      {/* Separate Management Tabs */}
       <div className="flex flex-wrap gap-2 mb-4">
         <button
           onClick={() => setTab("floors")}
-          className={cn("inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold border transition-colors", tab === "floors" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "floors" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <Layers className="h-3.5 w-3.5" /> Floors & Sections ({floors.length})
+          <Layers className="h-3.5 w-3.5" /> Floors &amp; Areas ({floors.length})
+        </button>
+        <button
+          onClick={() => setTab("floorplan")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "floorplan" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+        >
+          <Move className="h-3.5 w-3.5" /> Floor Plan (Drag &amp; Drop)
         </button>
         <button
           onClick={() => setTab("tables")}
-          className={cn("inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold border transition-colors", tab === "tables" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "tables" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
           <LayoutGrid className="h-3.5 w-3.5" /> Tables Management ({tables.length})
         </button>
         <button
           onClick={() => setTab("bookings")}
-          className={cn("inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold border transition-colors", tab === "bookings" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "bookings" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <CalendarCheck className="h-3.5 w-3.5" /> Table Bookings ({reservations.length})
+          <CalendarCheck className="h-3.5 w-3.5" /> Reservations ({reservations.length})
+        </button>
+        <button
+          onClick={() => setTab("customers")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "customers" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+        >
+          <UserCheck className="h-3.5 w-3.5" /> Customers ({customers.length})
+        </button>
+        <button
+          onClick={() => setTab("reports")}
+          className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "reports" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
+        >
+          <BarChart3 className="h-3.5 w-3.5" /> Reports &amp; History
         </button>
       </div>
+
+      {/* TAB: DRAG & DROP FLOOR PLAN */}
+      {tab === "floorplan" && (
+        <Panel
+          title="Interactive Floor Plan (Drag tables to arrange · Click to take order)"
+          action={<span className="text-xs text-muted-foreground">Positions save automatically to PostgreSQL</span>}
+        >
+          <div
+            className="relative h-[500px] w-full overflow-auto bg-[radial-gradient(#d6d3cd_1px,transparent_1px)] [background-size:20px_20px] rounded-b-xl border-t"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={async (e) => {
+              e.preventDefault();
+              if (!draggingId) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const posX = Math.max(12, Math.round(e.clientX - rect.left - 55));
+              const posY = Math.max(12, Math.round(e.clientY - rect.top - 40));
+              await opsApi.updateTableLayout(draggingId, { posX, posY });
+              setDraggingId(null);
+              invT();
+              toast({ title: "Table layout saved" });
+            }}
+          >
+            {tables.map((t, idx) => {
+              const ext = t as RestaurantTable & { posX?: number; posY?: number; mergedIntoTableId?: number | null };
+              const left = ext.posX ?? 30 + (idx % 5) * 145;
+              const top = ext.posY ?? 30 + Math.floor(idx / 5) * 115;
+              return (
+                <div
+                  key={t.id}
+                  draggable
+                  onDragStart={() => setDraggingId(t.id)}
+                  style={{ left, top }}
+                  className={cn(
+                    "absolute w-32 rounded-xl border-2 p-2.5 shadow-sm cursor-grab active:cursor-grabbing select-none bg-card transition-shadow hover:shadow-md",
+                    t.status === "occupied" ? "border-amber-400 bg-amber-50/90" :
+                    t.status === "reserved" ? "border-rose-400 bg-rose-50/90" :
+                    t.status === "cleaning" ? "border-sky-400 bg-sky-50/90" :
+                    "border-emerald-400 bg-emerald-50/80",
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-xs">{t.name}</span>
+                    <span className="text-[10px] font-semibold">{t.capacity}p</span>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground truncate">{t.section}</p>
+                  <div className="mt-2 flex gap-1">
+                    {t.status !== "reserved" && (
+                      <button
+                        onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}`)}
+                        className="flex-1 rounded bg-primary text-primary-foreground text-[10px] font-semibold py-1"
+                      >
+                        Order
+                      </button>
+                    )}
+                    {t.status === "occupied" && (
+                      <button
+                        onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}&mode=takeaway`)}
+                        className="rounded bg-amber-600 text-white text-[10px] font-semibold px-1.5 py-1"
+                        title="Add Takeaway Order"
+                      >
+                        +T/A
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
 
       {/* TAB 1: FLOORS / SECTIONS (Managed Separately) */}
       {tab === "floors" && (
@@ -396,16 +501,38 @@ export default function AdminReservations() {
                               Booked
                             </span>
                           ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px] border-primary/40 text-primary hover:bg-primary hover:text-primary-foreground"
-                              onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}`)}
-                              data-testid={`button-table-order-${t.id}`}
-                            >
-                              <UtensilsCrossed className="h-3 w-3 mr-1" /> Create Order
-                            </Button>
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px] border-primary/40 text-primary hover:bg-primary hover:text-primary-foreground"
+                                onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}`)}
+                                data-testid={`button-table-order-${t.id}`}
+                              >
+                                <UtensilsCrossed className="h-3 w-3 mr-1" /> Take Order
+                              </Button>
+                              {t.status === "occupied" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] border-amber-400 text-amber-800 hover:bg-amber-50"
+                                  onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}&mode=takeaway`)}
+                                  title="Create separate takeaway order linked to this table"
+                                >
+                                  <ShoppingBag className="h-3 w-3 mr-1" /> + Takeaway
+                                </Button>
+                              )}
+                            </>
                           )}
+                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "transfer" }); setTargetTableId(""); }} title="Transfer Table">
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "merge" }); setTargetTableId(""); }} title="Merge Table">
+                            <GitMerge className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={async () => { await opsApi.splitTable(t.id); invT(); toast({ title: `Table ${t.name} split / freed` }); }} title="Split / Unmerge">
+                            <Split className="h-3.5 w-3.5" />
+                          </Button>
                           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEditTable(t)} title="Edit table">
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
@@ -528,6 +655,143 @@ export default function AdminReservations() {
           </div>
         </Panel>
       )}
+
+      {/* TAB: CUSTOMERS */}
+      {tab === "customers" && (
+        <Panel
+          title={`Customer Profiles & History (${customers.length})`}
+          action={<Button size="sm" onClick={() => setCustModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Customer</Button>}
+        >
+          <div className="divide-y">
+            {customers.length === 0 && (
+              <p className="p-8 text-center text-sm text-muted-foreground">No customer profiles yet. Add regular guests to track preferences and visit history.</p>
+            )}
+            {customers.map((c) => (
+              <div key={c.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div>
+                  <p className="font-semibold">{c.name} <span className="font-mono text-xs text-muted-foreground ml-2">{c.phone}</span></p>
+                  <p className="text-xs text-muted-foreground">
+                    {c.preferences ? `Preferences: ${c.preferences}` : "No preferences noted"}{c.notes ? ` · ${c.notes}` : ""}
+                  </p>
+                </div>
+                <div className="text-xs text-right">
+                  <span className="rounded-full bg-secondary px-2.5 py-1 font-medium">{c.totalVisits} visits · {c.totalOrders} orders</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
+      {/* TAB: REPORTS & TABLE HISTORY */}
+      {tab === "reports" && (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <Panel title="Reservation & Table Summary">
+            <div className="p-5 space-y-3 text-sm">
+              {["pending", "confirmed", "seated", "completed", "cancelled", "no_show"].map((st) => {
+                const count = reservations.filter((r) => r.status === st).length;
+                return (
+                  <div key={st} className="flex items-center justify-between border-b pb-2">
+                    <span className="capitalize font-medium">{label(st)}</span>
+                    <span className="font-mono font-bold">{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </Panel>
+          <Panel title="Recent Table History">
+            <div className="divide-y max-h-96 overflow-y-auto">
+              {(floorsData?.history ?? []).length === 0 && (
+                <p className="p-6 text-center text-sm text-muted-foreground">No table activity logged yet.</p>
+              )}
+              {(floorsData?.history ?? []).map((h) => (
+                <div key={h.id} className="px-4 py-2.5 text-xs flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-bold mr-1.5">{h.tableName}</span>
+                    <span className="capitalize font-semibold text-primary">{h.action}</span>
+                    {h.details && <span className="text-muted-foreground ml-1.5">— {h.details}</span>}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground shrink-0">{new Date(h.createdAt).toLocaleTimeString()}</span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {/* Transfer / Merge Table Dialog */}
+      <Dialog open={!!transferModal} onOpenChange={(v) => !v && setTransferModal(null)}>
+        <DialogContent className="bg-card max-w-sm">
+          <DialogTitle>
+            {transferModal?.mode === "transfer" ? `Transfer Table ${transferModal.table.name}` : `Merge Table ${transferModal?.table.name}`}
+          </DialogTitle>
+          {transferModal && (
+            <div className="space-y-3 pt-2">
+              <Label className="text-xs block">Select Target Table</Label>
+              <select
+                value={targetTableId}
+                onChange={(e) => setTargetTableId(e.target.value)}
+                className="w-full h-9 rounded-md border bg-background px-3 text-sm"
+              >
+                <option value="">Choose a table...</option>
+                {tables
+                  .filter((x) => x.id !== transferModal.table.id && (transferModal.mode === "merge" || x.status === "available"))
+                  .map((x) => (
+                    <option key={x.id} value={x.id}>{x.name} ({x.section} · {x.capacity}p · {x.status})</option>
+                  ))}
+              </select>
+              <Button
+                className="w-full"
+                disabled={!targetTableId}
+                onClick={async () => {
+                  try {
+                    if (transferModal.mode === "transfer") {
+                      await opsApi.transferTable(transferModal.table.id, Number(targetTableId));
+                      toast({ title: `Transferred ${transferModal.table.name}` });
+                    } else {
+                      await opsApi.mergeTable(transferModal.table.id, Number(targetTableId));
+                      toast({ title: `Merged ${transferModal.table.name}` });
+                    }
+                    setTransferModal(null);
+                    invT();
+                    qc.invalidateQueries({ queryKey: ["floors", branchId] });
+                  } catch (e) {
+                    toast({ title: "Action failed", description: errMsg(e), variant: "destructive" });
+                  }
+                }}
+              >
+                Confirm {transferModal.mode === "transfer" ? "Transfer" : "Merge"}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Customer Dialog */}
+      <Dialog open={custModal} onOpenChange={setCustModal}>
+        <DialogContent className="bg-card max-w-md">
+          <DialogTitle>New Customer Profile</DialogTitle>
+          <div className="space-y-3 pt-2">
+            <div><Label className="text-xs mb-1 block">Name *</Label><Input value={custForm.name} onChange={(e) => setCustForm({ ...custForm, name: e.target.value })} /></div>
+            <div><Label className="text-xs mb-1 block">Phone *</Label><Input value={custForm.phone} onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })} /></div>
+            <div><Label className="text-xs mb-1 block">Preferences</Label><Input value={custForm.preferences} onChange={(e) => setCustForm({ ...custForm, preferences: e.target.value })} placeholder="e.g. Corner booth, medium spice" /></div>
+            <div><Label className="text-xs mb-1 block">Notes</Label><Input value={custForm.notes} onChange={(e) => setCustForm({ ...custForm, notes: e.target.value })} /></div>
+            <Button
+              className="w-full"
+              disabled={!custForm.name.trim() || !custForm.phone.trim()}
+              onClick={async () => {
+                await opsApi.createCustomer({ ...custForm, branchId });
+                qc.invalidateQueries({ queryKey: ["customers", branchId] });
+                setCustModal(false);
+                setCustForm({ name: "", phone: "", email: "", preferences: "", notes: "" });
+                toast({ title: "Customer saved" });
+              }}
+            >
+              Save Customer
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Add / Edit Table Modal (Every field clearly labeled) */}
       <Dialog open={!!tableModal} onOpenChange={(v) => !v && setTableModal(null)}>

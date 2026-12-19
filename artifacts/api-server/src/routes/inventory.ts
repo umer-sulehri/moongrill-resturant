@@ -3,6 +3,9 @@ import { eq, desc, asc, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   db,
+  storesTable,
+  rawMaterialCategoriesTable,
+  storeStockBalancesTable,
   inventoryItemsTable,
   stockMovementsTable,
   recipesTable,
@@ -53,16 +56,63 @@ const RecipeSchema = z.object({
   ),
 });
 
+const DEFAULT_STORES = [
+  { name: "Main Store", storeType: "main" },
+  { name: "BarbiQ", storeType: "kitchen_center" },
+  { name: "Fast Food", storeType: "kitchen_center" },
+  { name: "Chinese", storeType: "kitchen_center" },
+  { name: "Pakistani", storeType: "kitchen_center" },
+  { name: "Tandoor", storeType: "kitchen_center" },
+  { name: "Bar", storeType: "kitchen_center" },
+  { name: "Pakwan Center", storeType: "kitchen_center" },
+  { name: "Continental", storeType: "kitchen_center" },
+];
+
+const DEFAULT_RAW_CATEGORIES = [
+  "Dairy & Milk",
+  "Meat & Beef",
+  "Poultry",
+  "Liquid Items",
+  "Vegetables & Produce",
+  "Spices & Dry Goods",
+  "Grains & Flour",
+  "Beverages",
+  "Packaging",
+];
+
+async function ensureStoresAndCategories(branchId?: number) {
+  const existingStores = await db.select().from(storesTable);
+  if (existingStores.length === 0) {
+    await db.insert(storesTable).values(
+      DEFAULT_STORES.map((s) => ({
+        branchId: branchId ?? 1,
+        name: s.name,
+        storeType: s.storeType,
+      })),
+    );
+  }
+  const existingCats = await db.select().from(rawMaterialCategoriesTable);
+  if (existingCats.length === 0) {
+    await db
+      .insert(rawMaterialCategoriesTable)
+      .values(DEFAULT_RAW_CATEGORIES.map((name) => ({ name })));
+  }
+}
+
 // ── Inventory Summary & Items ───────────────────────────────────────────────
 router.get("/inventory", async (req: Request, res: Response) => {
   try {
     await ensureErpSeeded();
     const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
+    await ensureStoresAndCategories(branchId);
 
-    const [items, suppliers, movements] = await Promise.all([
+    const [items, suppliers, movements, stores, rawCategories, storeBalances] = await Promise.all([
       db.select().from(inventoryItemsTable).orderBy(asc(inventoryItemsTable.name)),
       db.select().from(suppliersTable),
       db.select().from(stockMovementsTable).orderBy(desc(stockMovementsTable.createdAt)).limit(100),
+      db.select().from(storesTable).orderBy(asc(storesTable.id)),
+      db.select().from(rawMaterialCategoriesTable).orderBy(asc(rawMaterialCategoriesTable.name)),
+      db.select().from(storeStockBalancesTable).orderBy(asc(storeStockBalancesTable.storeName)),
     ]);
 
     const supplierMap = new Map(suppliers.map((s) => [s.id, s.name]));
@@ -103,6 +153,9 @@ router.get("/inventory", async (req: Request, res: Response) => {
 
     res.json({
       items: enriched,
+      stores,
+      rawCategories,
+      storeBalances,
       movements: filteredMovements.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
       alerts: {
         lowStockCount: enriched.filter((i) => i.isLowStock).length,
@@ -199,6 +252,114 @@ router.patch("/inventory/items/:id", async (req: Request, res: Response) => {
   } catch (err) {
     req.log.error({ err }, "Failed to update inventory item");
     res.status(500).json({ error: "Failed to update ingredient" });
+  }
+});
+
+router.post("/inventory/stores", async (req: Request, res: Response) => {
+  try {
+    const name = String(req.body.name || "").trim();
+    if (!name) { res.status(400).json({ error: "Store name is required" }); return; }
+    const [row] = await db
+      .insert(storesTable)
+      .values({
+        branchId: req.body.branchId ? Number(req.body.branchId) : 1,
+        name,
+        storeType: req.body.storeType === "main" ? "main" : "kitchen_center",
+      })
+      .returning();
+    res.status(201).json(row);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post("/inventory/categories", async (req: Request, res: Response) => {
+  try {
+    const name = String(req.body.name || "").trim();
+    if (!name) { res.status(400).json({ error: "Category name is required" }); return; }
+    const [row] = await db
+      .insert(rawMaterialCategoriesTable)
+      .values({ name, description: req.body.description || null })
+      .returning();
+    res.status(201).json(row);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post("/inventory/stock-out", async (req: Request, res: Response) => {
+  try {
+    await ensureErpSeeded();
+    const inventoryItemId = Number(req.body.inventoryItemId);
+    const toStoreName = String(req.body.toStoreName || "").trim();
+    const fromStoreName = String(req.body.fromStoreName || "Main Store").trim();
+    const quantity = Math.abs(Number(req.body.quantity || 0));
+    const reason = String(req.body.reason || `Issued to ${toStoreName}`).trim();
+    const actor = String(req.body.actor || "Storekeeper").trim();
+
+    if (!inventoryItemId || !toStoreName || quantity <= 0) {
+      res.status(400).json({ error: "inventoryItemId, toStoreName, and positive quantity are required" });
+      return;
+    }
+
+    const [item] = await db
+      .select()
+      .from(inventoryItemsTable)
+      .where(eq(inventoryItemsTable.id, inventoryItemId));
+    if (!item) { res.status(404).json({ error: "Raw material not found" }); return; }
+
+    const newStock = Math.max(0, Number((item.currentStock - quantity).toFixed(3)));
+    await db
+      .update(inventoryItemsTable)
+      .set({ currentStock: newStock, updatedAt: new Date() })
+      .where(eq(inventoryItemsTable.id, inventoryItemId));
+
+    const [store] = await db.select().from(storesTable).where(eq(storesTable.name, toStoreName));
+    if (store) {
+      const existingBalances = await db
+        .select()
+        .from(storeStockBalancesTable)
+        .where(eq(storeStockBalancesTable.storeId, store.id));
+      const existing = existingBalances.find((b) => b.inventoryItemId === inventoryItemId);
+      if (existing) {
+        await db
+          .update(storeStockBalancesTable)
+          .set({ quantity: Number((existing.quantity + quantity).toFixed(3)), updatedAt: new Date() })
+          .where(eq(storeStockBalancesTable.id, existing.id));
+      } else {
+        await db.insert(storeStockBalancesTable).values({
+          storeId: store.id,
+          storeName: store.name,
+          inventoryItemId: item.id,
+          inventoryItemName: item.name,
+          quantity,
+          unit: item.unit,
+        });
+      }
+    }
+
+    const [movement] = await db
+      .insert(stockMovementsTable)
+      .values({
+        inventoryItemId: item.id,
+        inventoryItemName: item.name,
+        branchId: item.branchId,
+        movementType: "stock_out",
+        quantity: -quantity,
+        unit: item.unit,
+        unitCost: item.unitCost,
+        totalCost: Math.round(quantity * item.unitCost),
+        reference: `OUT-${toStoreName.toUpperCase().replace(/[^A-Z0-9]+/g, "")}`,
+        reason,
+        fromStoreName,
+        toStoreName,
+        actor,
+      })
+      .returning();
+
+    res.status(201).json({ movement, currentStock: newStock });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
   }
 });
 
