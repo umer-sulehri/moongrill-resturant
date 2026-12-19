@@ -17,8 +17,12 @@ export function sameTableTime(a: string, b: string): boolean {
   return x === null || y === null ? a === b : Math.abs(x - y) < STAY_MINUTES;
 }
 
+/** The restaurant's calendar day of a moment, as YYYY-MM-DD. */
+export const dateInPakistan = (when: Date) =>
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Karachi", dateStyle: "short" }).format(when);
+
 /** Date and time at the restaurant, wherever the server runs. */
-function nowInPakistan() {
+export function nowInPakistan() {
   const [date, time] = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Karachi",
     dateStyle: "short",

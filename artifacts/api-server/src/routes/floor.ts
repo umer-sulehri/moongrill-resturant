@@ -1,5 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
+import { HttpError } from "../lib/httpError";
+import { CLOSED_STATUSES, freeJoinedTables, openOrdersOnTable, type Tx } from "../lib/orderEffects";
 import {
   db,
   restaurantFloorsTable,
@@ -12,6 +14,38 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
+
+const fail = (res: Response, err: unknown) =>
+  res
+    .status(err instanceof HttpError ? err.status : 400)
+    .json({ error: (err as Error).message });
+
+async function lockTables(tx: Tx, ...ids: number[]) {
+  const rows = await tx
+    .select()
+    .from(restaurantTablesTable)
+    .where(inArray(restaurantTablesTable.id, ids))
+    .orderBy(restaurantTablesTable.id)
+    .for("update");
+  return ids.map((id) => {
+    const table = rows.find((t) => t.id === id);
+    if (!table) throw new HttpError(404, "Table not found");
+    return table;
+  });
+}
+
+/** Moves the running orders of one table to another table of the same branch. */
+const moveOrders = (tx: Tx, branchId: number, from: string, to: string) =>
+  tx
+    .update(ordersTable)
+    .set({ tableNumber: to, updatedAt: new Date() })
+    .where(
+      and(
+        eq(ordersTable.branchId, branchId),
+        eq(ordersTable.tableNumber, from),
+        notInArray(ordersTable.status, CLOSED_STATUSES),
+      ),
+    );
 
 router.get("/floors", async (req: Request, res: Response) => {
   try {
@@ -152,188 +186,181 @@ router.patch("/tables/:id/layout", async (req: Request, res: Response) => {
 
 router.post("/tables/:id/session", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
     const b = req.body;
-    const [table] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
-    if (!table) { res.status(404).json({ error: "Table not found" }); return; }
-
-    if (table.activeSessionId) {
-      res.status(400).json({ error: `${table.name} already has guests. Close that table first.` });
-      return;
-    }
-
-    const [session] = await db
-      .insert(tableSessionsTable)
-      .values({
+    const session = await db.transaction(async (tx) => {
+      const [table] = await lockTables(tx, Number(req.params.id));
+      if (table.activeSessionId)
+        throw new HttpError(400, `${table.name} already has guests. Close that table first.`);
+      const [row] = await tx
+        .insert(tableSessionsTable)
+        .values({
+          branchId: table.branchId,
+          tableId: table.id,
+          tableName: table.name,
+          waiterName: b.waiterName || table.waiterName || "Staff",
+          guestName: b.guestName || "Walk-in Guest",
+          guestCount: Number(b.guestCount || table.capacity),
+          status: "active",
+          notes: b.notes || null,
+        })
+        .returning();
+      await tx
+        .update(restaurantTablesTable)
+        .set({ status: "occupied", activeSessionId: row.id, waiterName: row.waiterName })
+        .where(eq(restaurantTablesTable.id, table.id));
+      await tx.insert(tableHistoryTable).values({
         branchId: table.branchId,
         tableId: table.id,
         tableName: table.name,
-        waiterName: b.waiterName || table.waiterName || "Staff",
-        guestName: b.guestName || "Walk-in Guest",
-        guestCount: Number(b.guestCount || table.capacity),
-        status: "active",
-        notes: b.notes || null,
-      })
-      .returning();
-
-    await db
-      .update(restaurantTablesTable)
-      .set({ status: "occupied", activeSessionId: session.id, waiterName: session.waiterName })
-      .where(eq(restaurantTablesTable.id, id));
-
-    await db.insert(tableHistoryTable).values({
-      branchId: table.branchId,
-      tableId: table.id,
-      tableName: table.name,
-      action: "seated",
-      details: `${session.guestName} (${session.guestCount} guests)`,
-      actor: session.waiterName || "Staff",
+        action: "seated",
+        details: `${row.guestName} (${row.guestCount} guests)`,
+        actor: req.staff?.fullName ?? "Staff",
+      });
+      return row;
     });
-
     res.status(201).json(session);
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    fail(res, err);
   }
 });
 
 router.post("/tables/:id/transfer", async (req: Request, res: Response) => {
   try {
-    const fromId = Number(req.params.id);
-    const toId = Number(req.body.targetTableId);
-    const [fromTable] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, fromId));
-    const [toTable] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, toId));
-    if (!fromTable || !toTable) { res.status(404).json({ error: "Table not found" }); return; }
-    if (fromTable.branchId !== toTable.branchId) { res.status(400).json({ error: "Both tables must be in the same branch" }); return; }
-    if (toTable.status !== "available") { res.status(400).json({ error: "Target table must be available" }); return; }
-
-    await db
-      .update(restaurantTablesTable)
-      .set({ status: fromTable.status, activeSessionId: fromTable.activeSessionId, waiterName: fromTable.waiterName })
-      .where(eq(restaurantTablesTable.id, toId));
-
-    await db
-      .update(restaurantTablesTable)
-      .set({ status: "available", activeSessionId: null })
-      .where(eq(restaurantTablesTable.id, fromId));
-
-    if (fromTable.activeSessionId) {
-      await db
-        .update(tableSessionsTable)
-        .set({ tableId: toTable.id, tableName: toTable.name })
-        .where(eq(tableSessionsTable.id, fromTable.activeSessionId));
-    }
-
-    await db
-      .update(ordersTable)
-      .set({ tableNumber: toTable.name, updatedAt: new Date() })
-      .where(
-        and(
-          eq(ordersTable.branchId, fromTable.branchId),
-          eq(ordersTable.tableNumber, fromTable.name),
-          notInArray(ordersTable.status, ["completed", "cancelled"]),
-        ),
-      );
-
-    await db.insert(tableHistoryTable).values({
-      branchId: fromTable.branchId,
-      tableId: toTable.id,
-      tableName: toTable.name,
-      action: "transferred",
-      details: `Transferred from ${fromTable.name} to ${toTable.name}`,
-      actor: req.body.actor || "Staff",
+    const moved = await db.transaction(async (tx) => {
+      const [from, to] = await lockTables(tx, Number(req.params.id), Number(req.body.targetTableId));
+      if (from.branchId !== to.branchId)
+        throw new HttpError(400, "Both tables must be in the same branch");
+      if (from.id === to.id || to.status !== "available")
+        throw new HttpError(400, "Choose a free table to move to");
+      await tx
+        .update(restaurantTablesTable)
+        .set({ status: from.status, activeSessionId: from.activeSessionId, waiterName: from.waiterName })
+        .where(eq(restaurantTablesTable.id, to.id));
+      await tx
+        .update(restaurantTablesTable)
+        .set({ status: "available", activeSessionId: null })
+        .where(eq(restaurantTablesTable.id, from.id));
+      if (from.activeSessionId)
+        await tx
+          .update(tableSessionsTable)
+          .set({ tableId: to.id, tableName: to.name })
+          .where(eq(tableSessionsTable.id, from.activeSessionId));
+      await moveOrders(tx, from.branchId, from.name, to.name);
+      await tx.insert(tableHistoryTable).values({
+        branchId: from.branchId,
+        tableId: to.id,
+        tableName: to.name,
+        action: "transferred",
+        details: `Transferred from ${from.name} to ${to.name}`,
+        actor: req.staff?.fullName ?? "Staff",
+      });
+      return { from: from.name, to: to.name };
     });
-
-    res.json({ ok: true, from: fromTable.name, to: toTable.name });
+    res.json({ ok: true, ...moved });
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    fail(res, err);
   }
 });
 
 router.post("/tables/:id/merge", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
-    const targetId = Number(req.body.targetTableId);
-    const [src] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
-    const [tgt] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, targetId));
-    if (!src || !tgt) { res.status(404).json({ error: "Table not found" }); return; }
-
-    await db
-      .update(restaurantTablesTable)
-      .set({ mergedIntoTableId: targetId, status: "occupied" })
-      .where(eq(restaurantTablesTable.id, id));
-
-    await db.insert(tableHistoryTable).values({
-      branchId: src.branchId,
-      tableId: src.id,
-      tableName: src.name,
-      action: "merged",
-      details: `Merged ${src.name} into ${tgt.name}`,
-      actor: req.body.actor || "Staff",
+    await db.transaction(async (tx) => {
+      const [src, tgt] = await lockTables(tx, Number(req.params.id), Number(req.body.targetTableId));
+      if (src.id === tgt.id) throw new HttpError(400, "Choose a different table to join");
+      if (src.branchId !== tgt.branchId)
+        throw new HttpError(400, "Both tables must be in the same branch");
+      if (src.mergedIntoTableId || tgt.mergedIntoTableId)
+        throw new HttpError(400, "One of these tables is already joined to another");
+      if (src.activeSessionId && tgt.activeSessionId)
+        await tx
+          .update(tableSessionsTable)
+          .set({ status: "closed", closedAt: new Date() })
+          .where(eq(tableSessionsTable.id, src.activeSessionId));
+      else if (src.activeSessionId)
+        await tx
+          .update(tableSessionsTable)
+          .set({ tableId: tgt.id, tableName: tgt.name })
+          .where(eq(tableSessionsTable.id, src.activeSessionId));
+      const session = tgt.activeSessionId ?? src.activeSessionId;
+      await tx
+        .update(restaurantTablesTable)
+        .set({ mergedIntoTableId: tgt.id, status: "occupied", activeSessionId: null })
+        .where(eq(restaurantTablesTable.id, src.id));
+      if (session)
+        await tx
+          .update(restaurantTablesTable)
+          .set({ status: "occupied", activeSessionId: session })
+          .where(eq(restaurantTablesTable.id, tgt.id));
+      await moveOrders(tx, src.branchId, src.name, tgt.name);
+      await tx.insert(tableHistoryTable).values({
+        branchId: src.branchId,
+        tableId: src.id,
+        tableName: src.name,
+        action: "merged",
+        details: `Merged ${src.name} into ${tgt.name}`,
+        actor: req.staff?.fullName ?? "Staff",
+      });
     });
-
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    fail(res, err);
   }
 });
 
 router.post("/tables/:id/split", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
-    const [src] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
-    if (!src) { res.status(404).json({ error: "Table not found" }); return; }
-
-    await db
-      .update(restaurantTablesTable)
-      .set({ mergedIntoTableId: null, status: "available" })
-      .where(eq(restaurantTablesTable.id, id));
-
-    await db.insert(tableHistoryTable).values({
-      branchId: src.branchId,
-      tableId: src.id,
-      tableName: src.name,
-      action: "split",
-      details: `Unmerged / split ${src.name}`,
-      actor: req.body.actor || "Staff",
+    await db.transaction(async (tx) => {
+      const [src] = await lockTables(tx, Number(req.params.id));
+      if (!src.mergedIntoTableId) throw new HttpError(400, `${src.name} is not joined to another table`);
+      await tx
+        .update(restaurantTablesTable)
+        .set({ mergedIntoTableId: null, status: "available" })
+        .where(eq(restaurantTablesTable.id, src.id));
+      await tx.insert(tableHistoryTable).values({
+        branchId: src.branchId,
+        tableId: src.id,
+        tableName: src.name,
+        action: "split",
+        details: `Unmerged / split ${src.name}`,
+        actor: req.staff?.fullName ?? "Staff",
+      });
     });
-
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    fail(res, err);
   }
 });
 
 router.post("/tables/:id/close-session", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
-    const [table] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
-    if (!table) { res.status(404).json({ error: "Table not found" }); return; }
-
-    if (table.activeSessionId) {
-      await db
-        .update(tableSessionsTable)
-        .set({ status: "closed", closedAt: new Date() })
-        .where(eq(tableSessionsTable.id, table.activeSessionId));
-    }
-
     const nextStatus = req.body.nextStatus === "cleaning" ? "cleaning" : "available";
-    await db
-      .update(restaurantTablesTable)
-      .set({ status: nextStatus, activeSessionId: null, mergedIntoTableId: null })
-      .where(eq(restaurantTablesTable.id, id));
-
-    await db.insert(tableHistoryTable).values({
-      branchId: table.branchId,
-      tableId: table.id,
-      tableName: table.name,
-      action: nextStatus === "cleaning" ? "cleaning" : "closed",
-      details: `Table moved to ${nextStatus}`,
-      actor: req.body.actor || "Staff",
+    await db.transaction(async (tx) => {
+      const [table] = await lockTables(tx, Number(req.params.id));
+      const [open] = await openOrdersOnTable(tx, table.branchId, table.name);
+      if (open)
+        throw new HttpError(409, `${table.name} still has an open order (${open.orderNumber}). Complete or cancel it first.`);
+      if (table.activeSessionId)
+        await tx
+          .update(tableSessionsTable)
+          .set({ status: "closed", closedAt: new Date() })
+          .where(eq(tableSessionsTable.id, table.activeSessionId));
+      await tx
+        .update(restaurantTablesTable)
+        .set({ status: nextStatus, activeSessionId: null, mergedIntoTableId: null })
+        .where(eq(restaurantTablesTable.id, table.id));
+      await freeJoinedTables(tx, table.id);
+      await tx.insert(tableHistoryTable).values({
+        branchId: table.branchId,
+        tableId: table.id,
+        tableName: table.name,
+        action: nextStatus === "cleaning" ? "cleaning" : "closed",
+        details: `Table moved to ${nextStatus}`,
+        actor: req.staff?.fullName ?? "Staff",
+      });
     });
-
     res.json({ ok: true, status: nextStatus });
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    fail(res, err);
   }
 });
 

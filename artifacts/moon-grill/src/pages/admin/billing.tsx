@@ -35,9 +35,9 @@ export default function BillingPage() {
   const openBillBuilder = (o: BillingResponse["billableOrders"][number]) => {
     setForm({
       discountAmount: String(o.discountAmount || 0),
-      taxPercent: "0",
+      taxPercent: String(o.taxAmount > 0 && o.subtotal > o.discountAmount ? Math.round((o.taxAmount / (o.subtotal - o.discountAmount)) * 10000) / 100 : 0),
       serviceCharge: String(o.serviceCharge || 0),
-      paymentMethod: o.paymentMethod === "cod" ? "cash" : o.paymentMethod || "cash",
+      paymentMethod: ["card", "bank_transfer", "qr_payment"].includes(o.paymentMethod) ? o.paymentMethod : "cash",
       paymentStatus: "paid",
       amountPaid: String(o.totalAmount || o.subtotal),
       notes: "",
@@ -63,7 +63,7 @@ export default function BillingPage() {
         serviceCharge: previewService,
         paymentMethod: form.paymentMethod,
         paymentStatus: form.paymentStatus,
-        amountPaid: Number(form.amountPaid) || previewGrandTotal,
+        amountPaid: form.paymentStatus === "paid" ? Number(form.amountPaid) || previewGrandTotal : 0,
         notes: form.notes || null,
       }),
     onSuccess: (created) => {
@@ -79,8 +79,9 @@ export default function BillingPage() {
     mutationFn: (b: OrderBillRecord) => erpApi.payBill(b.id, { amountPaid: b.grandTotal, paymentMethod: b.paymentMethod }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp", "billing"] });
-      toast({ title: "Bill settled & marked Paid" });
+      toast({ title: "Bill paid" });
     },
+    onError: (e: Error) => toast({ title: "Not paid yet", description: e.message, variant: "destructive" }),
   });
 
   const summary = data?.summary;
@@ -262,7 +263,7 @@ export default function BillingPage() {
           <div className="bg-card rounded-2xl border max-w-lg w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="font-display text-2xl">Generate Bill — {billOrder.orderNumber}</h3>
+                <h3 className="font-display text-2xl">Bill for {billOrder.orderNumber}</h3>
                 <p className="text-xs text-muted-foreground">{billOrder.customerName} · {billOrder.branchName}</p>
               </div>
               <button onClick={() => setBillOrder(null)}><X className="h-5 w-5" /></button>
@@ -293,14 +294,21 @@ export default function BillingPage() {
               <div>
                 <label className="block mb-1 font-medium">Payment Status</label>
                 <select value={form.paymentStatus} onChange={(e) => setForm({ ...form, paymentStatus: e.target.value as "paid" | "unpaid" })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  <option value="paid">Paid Immediately</option>
-                  <option value="unpaid">Unpaid / Pay Later</option>
+                  <option value="paid">Paid now</option>
+                  <option value="unpaid">Pay later</option>
                 </select>
               </div>
               <div>
-                <label className="block mb-1 font-medium">Cash / Amount Tendered (Rs.)</label>
+                <label className="block mb-1 font-medium">Money received (Rs.)</label>
                 <input type="number" value={form.amountPaid} onChange={(e) => setForm({ ...form, amountPaid: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
+            </div>
+
+            <div className="mt-3 text-xs">
+              <label className="block mb-1 font-medium">
+                Notes {previewDiscount > (billOrder.discountAmount || 0) ? <span className="text-primary">(write why you give this discount)</span> : "(optional)"}
+              </label>
+              <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} data-testid="input-bill-notes" className="w-full rounded-lg border px-3 py-2 bg-background" />
             </div>
 
             <div className="mt-4 rounded-xl bg-muted/40 border p-4 space-y-1.5 text-xs font-mono">

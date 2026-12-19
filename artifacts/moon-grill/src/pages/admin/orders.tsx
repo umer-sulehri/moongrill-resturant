@@ -456,7 +456,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   ) : <p className="text-xs text-muted-foreground">No receipt uploaded.</p>}
                   <Textarea placeholder="Note about the payment (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" />
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setPay("verified")} disabled={pay.isPending} data-testid="button-verify-pay"><Check className="h-4 w-4 mr-1" />Verify</Button>
+                    <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setPay("verified")} disabled={pay.isPending} data-testid="button-verify-pay"><Check className="h-4 w-4 mr-1" />{["bank_transfer", "qr_payment"].includes(o.paymentMethod) ? "Payment received" : "Mark as paid"}</Button>
                     <Button size="sm" variant="outline" onClick={() => setPay("pending_verification")} disabled={pay.isPending}>Mark pending</Button>
                     <Button size="sm" variant="outline" className="text-destructive" onClick={() => setPay("rejected")} disabled={pay.isPending} data-testid="button-reject-pay"><X className="h-4 w-4 mr-1" />Reject</Button>
                     <Button size="sm" variant="outline" onClick={() => setPay("refunded")} disabled={pay.isPending} data-testid="button-refund"><RotateCcw className="h-4 w-4 mr-1" />Refund</Button>

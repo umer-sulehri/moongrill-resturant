@@ -1,6 +1,8 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, desc, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
+import { HttpError } from "../lib/httpError";
+import { rupees } from "../lib/pricing";
 import {
   db,
   orderBillsTable,
@@ -10,6 +12,9 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
+
+/** How the till names a payment, and how the order stores it. */
+const ORDER_METHOD: Record<string, string> = { cash: "cash_at_restaurant" };
 
 const CreateBillSchema = z.object({
   orderId: z.number().int(),
@@ -118,37 +123,52 @@ router.post("/billing", async (req: Request, res: Response) => {
       return;
     }
 
-    const [order] = await db.select().from(ordersTable).where(eq(ordersTable.id, parsed.data.orderId));
-    if (!order) {
-      res.status(404).json({ error: "Order not found" });
-      return;
-    }
+    const d = parsed.data;
+    const { created, branch } = await db.transaction(async (tx) => {
+      // The lock makes two tills billing the same order wait for each other.
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, d.orderId))
+        .for("update");
+      if (!order) throw new HttpError(404, "Order not found");
+      if (order.status === "cancelled")
+        throw new HttpError(400, "This order was cancelled, so it cannot be billed.");
 
-    const [orderItems, branches] = await Promise.all([
-      db.select().from(orderItemsTable).where(eq(orderItemsTable.orderId, order.id)),
-      db.select().from(branchesTable).where(eq(branchesTable.id, order.branchId)),
-    ]);
+      const [existing] = await tx
+        .select()
+        .from(orderBillsTable)
+        .where(eq(orderBillsTable.orderId, order.id))
+        .orderBy(desc(orderBillsTable.id))
+        .limit(1);
+      if (existing?.paymentStatus === "paid" && order.paymentStatus === "verified")
+        throw new HttpError(409, `This order is already billed and paid (${existing.billNumber}).`);
 
-    const branch = branches[0];
-    const subtotal = order.subtotal;
-    const discountAmount = parsed.data.discountAmount;
-    const taxable = Math.max(0, subtotal - discountAmount);
-    const taxAmount = Math.round((taxable * parsed.data.taxPercent) / 100);
-    const serviceCharge = parsed.data.serviceCharge;
-    const deliveryFee = order.deliveryFee ?? 0;
-    const grandTotal = Math.max(0, Math.round(taxable + taxAmount + serviceCharge + deliveryFee));
-    const amountPaid =
-      parsed.data.paymentStatus === "paid"
-        ? Math.max(grandTotal, parsed.data.amountPaid ?? grandTotal)
-        : parsed.data.amountPaid ?? 0;
-    const changeDue = parsed.data.paymentStatus === "paid" ? Math.max(0, amountPaid - grandTotal) : 0;
+      const orderItems = await tx
+        .select()
+        .from(orderItemsTable)
+        .where(eq(orderItemsTable.orderId, order.id));
+      const [branch] = await tx
+        .select()
+        .from(branchesTable)
+        .where(eq(branchesTable.id, order.branchId));
 
-    const billNumber = `MG-BILL-${Date.now().toString().slice(-6)}`;
+      const { discountAmount, taxPercent, serviceCharge } = d;
+      const subtotal = order.subtotal;
+      if (discountAmount > subtotal)
+        throw new HttpError(400, "The discount is more than the bill.");
+      if (discountAmount > order.discountAmount && !d.notes?.trim())
+        throw new HttpError(400, "Write the reason for the extra discount in the notes.");
+      const taxable = subtotal - discountAmount;
+      const taxAmount = Math.round((taxable * taxPercent) / 100);
+      const deliveryFee = order.deliveryFee ?? 0;
+      const grandTotal = Math.round(taxable + taxAmount + serviceCharge + deliveryFee);
+      const paid = d.paymentStatus === "paid";
+      const amountPaid = d.amountPaid ?? (paid ? grandTotal : 0);
+      if (paid && amountPaid < grandTotal)
+        throw new HttpError(400, `The bill is ${rupees(grandTotal)}, but only ${rupees(amountPaid)} was entered.`);
 
-    const [created] = await db
-      .insert(orderBillsTable)
-      .values({
-        billNumber,
+      const values = {
         orderId: order.id,
         orderNumber: order.orderNumber,
         branchId: order.branchId,
@@ -165,26 +185,52 @@ router.post("/billing", async (req: Request, res: Response) => {
         })),
         subtotal,
         discountAmount,
-        taxPercent: parsed.data.taxPercent,
+        taxPercent,
         taxAmount,
         serviceCharge,
         deliveryFee,
         grandTotal,
-        paymentMethod: parsed.data.paymentMethod,
-        paymentStatus: parsed.data.paymentStatus,
+        paymentMethod: d.paymentMethod,
+        paymentStatus: d.paymentStatus,
         amountPaid,
-        changeDue,
-        notes: parsed.data.notes ?? null,
-        generatedBy: parsed.data.generatedBy ?? "Cashier",
-      })
-      .returning();
+        changeDue: paid ? amountPaid - grandTotal : 0,
+        notes: d.notes ?? null,
+        generatedBy: req.staff?.fullName ?? "Cashier",
+      };
+      // One order, one bill: making it again refreshes the same bill number.
+      const [created] = existing
+        ? await tx
+            .update(orderBillsTable)
+            .set(values)
+            .where(eq(orderBillsTable.id, existing.id))
+            .returning()
+        : await tx
+            .insert(orderBillsTable)
+            .values({
+              ...values,
+              billNumber: `MG-BILL-${order.orderNumber.replace(/^MG-/, "")}`,
+            })
+            .returning();
 
-    if (parsed.data.paymentStatus === "paid") {
-      await db
+      // The order shows the same total as its bill, so sales reports match the till.
+      await tx
         .update(ordersTable)
-        .set({ paymentStatus: "verified" })
+        .set({
+          discountAmount,
+          taxAmount,
+          serviceChargeAmount: serviceCharge,
+          grandTotal,
+          updatedAt: new Date(),
+          ...(paid
+            ? {
+                paymentStatus: "verified",
+                paymentMethod: ORDER_METHOD[d.paymentMethod] ?? d.paymentMethod,
+              }
+            : {}),
+        })
         .where(eq(ordersTable.id, order.id));
-    }
+      return { created, branch };
+    });
 
     res.status(201).json({
       ...created,
@@ -194,6 +240,10 @@ router.post("/billing", async (req: Request, res: Response) => {
       createdAt: created.createdAt.toISOString(),
     });
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to generate bill");
     res.status(500).json({ error: "Failed to generate order bill" });
   }
@@ -202,30 +252,58 @@ router.post("/billing", async (req: Request, res: Response) => {
 router.patch("/billing/:id/pay", async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const [existing] = await db.select().from(orderBillsTable).where(eq(orderBillsTable.id, id));
-    if (!existing) {
-      res.status(404).json({ error: "Bill not found" });
-      return;
-    }
+    const updated = await db.transaction(async (tx) => {
+      const [found] = await tx
+        .select({ orderId: orderBillsTable.orderId })
+        .from(orderBillsTable)
+        .where(eq(orderBillsTable.id, id));
+      if (!found) throw new HttpError(404, "Bill not found");
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, found.orderId))
+        .for("update");
+      const [bill] = await tx
+        .select()
+        .from(orderBillsTable)
+        .where(eq(orderBillsTable.id, id));
+      if (bill.paymentStatus === "paid") throw new HttpError(409, "This bill is already paid.");
+      if (order?.status === "cancelled") throw new HttpError(400, "This order was cancelled.");
+      if (order && order.grandTotal !== bill.grandTotal)
+        throw new HttpError(409, "Dishes were added after this bill. Make the bill again first.");
 
-    const amountPaid = Math.max(existing.grandTotal, Number(req.body?.amountPaid ?? existing.grandTotal));
-    const changeDue = Math.max(0, amountPaid - existing.grandTotal);
-    const paymentMethod = req.body?.paymentMethod || existing.paymentMethod;
-
-    const [updated] = await db
-      .update(orderBillsTable)
-      .set({ paymentStatus: "paid", amountPaid, changeDue, paymentMethod })
-      .where(eq(orderBillsTable.id, id))
-      .returning();
-
-    await db
-      .update(ordersTable)
-      .set({ paymentStatus: "verified" })
-      .where(eq(ordersTable.id, existing.orderId));
+      const amountPaid = Number(req.body?.amountPaid ?? bill.grandTotal);
+      if (!(amountPaid >= bill.grandTotal))
+        throw new HttpError(400, `The bill is ${rupees(bill.grandTotal)}. Enter the full amount.`);
+      const paymentMethod = String(req.body?.paymentMethod || bill.paymentMethod);
+      const [row] = await tx
+        .update(orderBillsTable)
+        .set({
+          paymentStatus: "paid",
+          amountPaid,
+          changeDue: amountPaid - bill.grandTotal,
+          paymentMethod,
+        })
+        .where(eq(orderBillsTable.id, id))
+        .returning();
+      await tx
+        .update(ordersTable)
+        .set({
+          paymentStatus: "verified",
+          paymentMethod: ORDER_METHOD[paymentMethod] ?? paymentMethod,
+          updatedAt: new Date(),
+        })
+        .where(eq(ordersTable.id, bill.orderId));
+      return row;
+    });
 
     res.json({ ...updated, createdAt: updated.createdAt.toISOString() });
   } catch (err) {
-    req.log.error({ err }, "Failed to settle bill");
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to mark bill paid");
     res.status(500).json({ error: "Failed to mark bill paid" });
   }
 });

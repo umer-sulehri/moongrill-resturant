@@ -22,6 +22,8 @@ import { ensureSeeded } from "../lib/seed";
 import { deductRecipeStockForOrder } from "./inventory";
 import { can } from "../lib/session";
 import { HttpError } from "../lib/httpError";
+import { nowInPakistan } from "../lib/bookings";
+import { changeOrderStatus, seatTableForOrder } from "../lib/orderEffects";
 import {
   couponDiscount,
   money,
@@ -363,6 +365,8 @@ router.post("/orders", async (req: Request, res: Response) => {
           })),
         )
         .returning();
+      if (channel === "pos")
+        await seatTableForOrder(tx, createdOrder, req.staff?.fullName ?? "Staff");
       return { createdOrder, createdItems };
     });
 
@@ -577,49 +581,41 @@ router.patch("/orders/:id/status", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Invalid status update" });
       return;
     }
-    const [order] = await db
-      .select()
-      .from(ordersTable)
-      .where(eq(ordersTable.id, params.data.id));
-    const next = parsed.data.status;
-    if (order && next !== undefined && next !== order.status) {
-      if (order.status === "cancelled" || order.status === "completed") {
-        res
-          .status(400)
-          .json({
-            error: `This order is already ${order.status} and cannot be changed.`,
-          });
-        return;
+    const { status: next, internalNotes, assignedStaff } = parsed.data;
+    const updated = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, params.data.id))
+        .for("update");
+      if (!order) throw new HttpError(404, "Order not found");
+      if (next !== undefined && next !== order.status) {
+        // Kitchen staff move food along; only order staff may complete or cancel.
+        if (
+          !can(req.staff, "orders.manage") &&
+          !["accepted", "preparing", "ready"].includes(next)
+        )
+          throw new HttpError(403, "Please ask the counter to do this.");
+        await changeOrderStatus(tx, order, next, req.staff?.fullName ?? "Staff");
       }
-      // Kitchen staff move food along; only order staff may complete or cancel.
-      if (
-        !can(req.staff, "orders.manage") &&
-        !["accepted", "preparing", "ready"].includes(next)
-      ) {
-        res.status(403).json({ error: "Please ask the counter to do this." });
-        return;
-      }
-    }
-    const updates: Record<string, unknown> = { updatedAt: new Date() };
-    if (next !== undefined) updates.status = next;
-    if (parsed.data.internalNotes !== undefined)
-      updates.internalNotes = parsed.data.internalNotes;
-    if (parsed.data.assignedStaff !== undefined)
-      updates.assignedStaff = parsed.data.assignedStaff;
-
-    const [updated] = await db
-      .update(ordersTable)
-      .set(updates)
-      .where(eq(ordersTable.id, params.data.id))
-      .returning();
-
-    if (!updated) {
-      res.status(404).json({ error: "Order not found" });
-      return;
-    }
+      const [row] = await tx
+        .update(ordersTable)
+        .set({
+          updatedAt: new Date(),
+          ...(internalNotes !== undefined ? { internalNotes } : {}),
+          ...(assignedStaff !== undefined ? { assignedStaff } : {}),
+        })
+        .where(eq(ordersTable.id, order.id))
+        .returning();
+      return row;
+    });
     const [hydrated] = await hydrateOrders([updated]);
     res.json(hydrated);
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to update order status");
     res.status(500).json({ error: "Failed to update order status" });
   }
@@ -820,7 +816,9 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
     const filteredOrderIds = new Set(filteredOrders.map((o) => o.id));
     const nonCancelled = filteredOrders.filter((o) => o.status !== "cancelled");
 
-    const totalRevenue = nonCancelled.reduce((sum, o) => sum + o.grandTotal, 0);
+    // Sales means money received, the same rule as the Finance page.
+    const paid = nonCancelled.filter((o) => o.paymentStatus === "verified");
+    const totalRevenue = paid.reduce((sum, o) => sum + o.grandTotal, 0);
     const totalOrders = filteredOrders.length;
     const activeOrdersCount = filteredOrders.filter((o) =>
       ["pending", "accepted", "preparing", "ready", "dispatched"].includes(
@@ -833,7 +831,7 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
         o.paymentStatus === "receipt_submitted",
     ).length;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = nowInPakistan().date;
     const filteredReservations =
       branchId && !Number.isNaN(branchId)
         ? allReservations.filter((r) => r.branchId === branchId)
@@ -843,14 +841,17 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
     ).length;
 
     const averageOrderValue =
-      nonCancelled.length > 0
-        ? Math.round(totalRevenue / nonCancelled.length)
+      paid.length > 0
+        ? Math.round(totalRevenue / paid.length)
         : 0;
 
     // Revenue by branch
     const revenueByBranch = branches.map((b) => {
       const bOrders = allOrders.filter(
-        (o) => o.branchId === b.id && o.status !== "cancelled",
+        (o) =>
+          o.branchId === b.id &&
+          o.status !== "cancelled" &&
+          o.paymentStatus === "verified",
       );
       return {
         branchId: b.id,

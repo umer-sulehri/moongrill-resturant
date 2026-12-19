@@ -5,6 +5,7 @@ import {
   branchesTable,
   promotionsTable,
   restaurantTablesTable,
+  tableSessionsTable,
   reservationsTable,
   websiteSettingsTable,
   heroSlidesTable,
@@ -39,6 +40,8 @@ import { HttpError } from "../lib/httpError";
 import { can } from "../lib/session";
 import { couponDiscount, rupees } from "../lib/pricing";
 import { bookingProblem, newBookingCode, sameTableTime } from "../lib/bookings";
+
+import { freeJoinedTables, openOrdersOnTable } from "../lib/orderEffects";
 
 const router: IRouter = Router();
 
@@ -294,13 +297,42 @@ router.patch("/tables/:id", async (req: Request, res: Response) => {
         return;
       }
     }
-    const [updated] = await db
-      .update(restaurantTablesTable)
-      .set(parsed.data)
-      .where(eq(restaurantTablesTable.id, params.data.id))
-      .returning();
+    const { status } = parsed.data;
+    const updated = await db.transaction(async (tx) => {
+      const [table] = await tx
+        .select()
+        .from(restaurantTablesTable)
+        .where(eq(restaurantTablesTable.id, current.id))
+        .for("update");
+      const renamed = parsed.data.name && parsed.data.name !== table.name;
+      const emptied = status && status !== "occupied" && status !== table.status;
+      if (renamed || emptied) {
+        const [open] = await openOrdersOnTable(tx, table.branchId, table.name);
+        if (open)
+          throw new HttpError(
+            409,
+            `${table.name} still has an open order (${open.orderNumber}). Complete or cancel it first.`,
+          );
+      }
+      if (emptied && table.activeSessionId)
+        await tx
+          .update(tableSessionsTable)
+          .set({ status: "closed", closedAt: new Date() })
+          .where(eq(tableSessionsTable.id, table.activeSessionId));
+      if (emptied) await freeJoinedTables(tx, table.id);
+      const [row] = await tx
+        .update(restaurantTablesTable)
+        .set({ ...parsed.data, ...(emptied ? { activeSessionId: null, mergedIntoTableId: null } : {}) })
+        .where(eq(restaurantTablesTable.id, table.id))
+        .returning();
+      return row;
+    });
     res.json(updated);
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to update table");
     res.status(500).json({ error: "Failed to update table" });
   }

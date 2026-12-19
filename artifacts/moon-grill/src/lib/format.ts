@@ -34,6 +34,7 @@ export const METHOD_LABEL: Record<string, string> = {
   cash_at_restaurant: "Cash at Restaurant",
   bank_transfer: "Bank Transfer",
   qr_payment: "QR Payment",
+  card: "Card",
 };
 
 export const TYPE_LABEL: Record<string, string> = {
@@ -87,3 +88,6 @@ export function errMsg(e: unknown): string {
   const anyE = e as { data?: { error?: string }; message?: string };
   return anyE?.data?.error ?? anyE?.message ?? "Something went wrong";
 }
+
+/** Today as YYYY-MM-DD on this device's clock. */
+export const todayLocal = () => new Date().toLocaleDateString("sv-SE");

@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Plus, Users, Pencil, Trash2, Layers, LayoutGrid, CalendarCheck, UtensilsCrossed, ShoppingBag, ArrowRightLeft, GitMerge, Split, BarChart3, UserCheck, Move } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
+import { todayLocal } from "@/lib/format";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
@@ -63,7 +64,7 @@ export default function AdminReservations() {
   const { data: tables = [], isLoading: tl } = useListTables(tp, {
     query: { enabled: !!scope, queryKey: getListTablesQueryKey(tp) },
   });
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayLocal());
   const [status, setStatus] = useState("");
   const [bookingTypeFilter, setBookingTypeFilter] = useState("");
   const rp = { branchId, ...(date ? { date } : {}), ...(status ? { status } : {}) };
@@ -530,9 +531,11 @@ export default function AdminReservations() {
                           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "merge" }); setTargetTableId(""); }} title="Merge Table">
                             <GitMerge className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={async () => { await opsApi.splitTable(t.id); invT(); toast({ title: `Table ${t.name} split / freed` }); }} title="Split / Unmerge">
-                            <Split className="h-3.5 w-3.5" />
-                          </Button>
+                          {(t as RestaurantTable & { mergedIntoTableId?: number | null }).mergedIntoTableId && (
+                            <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={async () => { try { await opsApi.splitTable(t.id); invT(); toast({ title: `${t.name} is separate again` }); } catch (e) { err(e); } }}>
+                              <Split className="h-3 w-3 mr-1" /> Separate
+                            </Button>
+                          )}
                           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEditTable(t)} title="Edit table">
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
