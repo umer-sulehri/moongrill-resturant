@@ -161,7 +161,7 @@ export default function InventoryPage() {
         </div>
         <div className="rounded-xl border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Wastage & Damage Cost</span>
+            <span>Wastage cost</span>
             <Trash2 className="h-4 w-4 text-muted-foreground" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold">{rs(alerts?.totalWastageCost ?? 0)}</p>
@@ -562,7 +562,7 @@ export default function InventoryPage() {
                 <input type="number" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
               <div>
-                <label className="block mb-1 font-medium">Opening Stock</label>
+                <label className="block mb-1 font-medium">{editingId ? "Counted stock (a change is recorded)" : "Opening stock"}</label>
                 <input type="number" step="0.1" value={form.currentStock} onChange={(e) => setForm({ ...form, currentStock: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
               <div>

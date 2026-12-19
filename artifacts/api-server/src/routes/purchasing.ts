@@ -8,10 +8,13 @@ import {
   purchaseOrdersTable,
   supplierPaymentsTable,
   inventoryItemsTable,
-  stockMovementsTable,
   financeTransactionsTable,
 } from "@workspace/db";
 import { ensureErpSeeded } from "../lib/seedErp";
+import { HttpError } from "../lib/httpError";
+import { nowInPakistan } from "../lib/bookings";
+import { rupees } from "../lib/pricing";
+import { lockItem, moveStock } from "../lib/stock";
 
 const router: IRouter = Router();
 
@@ -228,71 +231,58 @@ router.post("/purchasing/orders", async (req: Request, res: Response) => {
 // ── Receive Purchase Order -> Automatically Stock In Inventory ──────────────
 router.post("/purchasing/orders/:id/receive", async (req: Request, res: Response) => {
   try {
-    await ensureErpSeeded();
-    const id = Number(req.params.id);
-    const [po] = await db
-      .select()
-      .from(purchaseOrdersTable)
-      .where(eq(purchaseOrdersTable.id, id));
-    if (!po) {
-      res.status(404).json({ error: "Purchase order not found" });
-      return;
-    }
-    if (po.status === "received") {
-      res.status(400).json({ error: "Purchase order already received" });
-      return;
-    }
-
-    for (const line of po.items ?? []) {
-      const [inv] = await db
+    const updated = await db.transaction(async (tx) => {
+      // The lock means a double tap, or two people, receive the goods only once.
+      const [po] = await tx
         .select()
-        .from(inventoryItemsTable)
-        .where(eq(inventoryItemsTable.id, line.inventoryItemId));
-      if (!inv) continue;
+        .from(purchaseOrdersTable)
+        .where(eq(purchaseOrdersTable.id, Number(req.params.id)))
+        .for("update");
+      if (!po) throw new HttpError(404, "Purchase order not found");
+      if (po.status === "received") throw new HttpError(409, "These goods were already received.");
+      if (po.status === "cancelled") throw new HttpError(409, "This purchase order was cancelled.");
 
-      const nextStock = Math.round((inv.currentStock + line.quantity) * 1000) / 1000;
-      await db
-        .update(inventoryItemsTable)
+      const lines = [...(po.items ?? [])].sort((a, b) => a.inventoryItemId - b.inventoryItemId);
+      for (const line of lines) {
+        const item = await lockItem(tx, line.inventoryItemId).catch(() => {
+          throw new HttpError(409, `${line.inventoryItemName} is no longer in the ingredient list. Add it again first.`);
+        });
+        await moveStock(
+          tx,
+          item,
+          line.quantity,
+          {
+            movementType: "purchase_receipt",
+            branchId: po.branchId,
+            unitCost: line.unitCost,
+            reference: po.poNumber,
+            reason: `Received from ${po.supplierName}`,
+            actor: req.staff?.fullName ?? "Purchase Manager",
+          },
+          {
+            unitCost: line.unitCost > 0 ? line.unitCost : item.unitCost,
+            expiryDate: line.expiryDate ?? item.expiryDate,
+          },
+        );
+      }
+      const typed = typeof req.body?.invoiceNumber === "string" ? req.body.invoiceNumber.trim() : "";
+      const [row] = await tx
+        .update(purchaseOrdersTable)
         .set({
-          currentStock: nextStock,
-          unitCost: line.unitCost > 0 ? line.unitCost : inv.unitCost,
-          expiryDate: line.expiryDate ?? inv.expiryDate,
-          updatedAt: new Date(),
+          status: "received",
+          invoiceNumber: typed || (po.invoiceNumber ?? `INV-${po.poNumber}`),
+          receivedAt: new Date(),
         })
-        .where(eq(inventoryItemsTable.id, inv.id));
-
-      await db.insert(stockMovementsTable).values({
-        inventoryItemId: inv.id,
-        inventoryItemName: inv.name,
-        branchId: po.branchId,
-        movementType: "purchase_receipt",
-        quantity: line.quantity,
-        unit: inv.unit,
-        unitCost: line.unitCost,
-        totalCost: line.lineTotal,
-        reference: po.poNumber,
-        reason: `Received from ${po.supplierName}`,
-        actor: "Purchase Manager",
-      });
-    }
-
-    const invoiceNumber =
-      typeof req.body?.invoiceNumber === "string" && req.body.invoiceNumber.trim()
-        ? req.body.invoiceNumber.trim()
-        : po.invoiceNumber ?? `INV-${po.poNumber}`;
-
-    const [updated] = await db
-      .update(purchaseOrdersTable)
-      .set({
-        status: "received",
-        invoiceNumber,
-        receivedAt: new Date(),
-      })
-      .where(eq(purchaseOrdersTable.id, po.id))
-      .returning();
-
+        .where(eq(purchaseOrdersTable.id, po.id))
+        .returning();
+      return row;
+    });
     res.json(updated);
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to receive purchase order");
     res.status(500).json({ error: "Failed to receive purchase order" });
   }
@@ -308,59 +298,62 @@ router.post("/purchasing/payments", async (req: Request, res: Response) => {
       return;
     }
     const d = parsed.data;
-    const [supplier] = await db
-      .select()
-      .from(suppliersTable)
-      .where(eq(suppliersTable.id, d.supplierId));
-    if (!supplier) {
-      res.status(404).json({ error: "Supplier not found" });
-      return;
-    }
-
-    let branchId: number | null = null;
-    let poRef = d.reference ?? null;
-
-    if (d.purchaseOrderId) {
-      const [po] = await db
+    const payment = await db.transaction(async (tx) => {
+      const [supplier] = await tx
         .select()
-        .from(purchaseOrdersTable)
-        .where(eq(purchaseOrdersTable.id, d.purchaseOrderId));
-      if (po) {
+        .from(suppliersTable)
+        .where(eq(suppliersTable.id, d.supplierId));
+      if (!supplier) throw new HttpError(404, "Supplier not found");
+
+      let branchId: number | null = req.staff?.canAccessAllBranches ? null : (req.staff?.branchId ?? null);
+      let reference = d.reference ?? null;
+      if (d.purchaseOrderId) {
+        const [po] = await tx
+          .select()
+          .from(purchaseOrdersTable)
+          .where(eq(purchaseOrdersTable.id, d.purchaseOrderId))
+          .for("update");
+        if (!po || po.supplierId !== supplier.id)
+          throw new HttpError(404, "This purchase order is not from this supplier.");
+        const due = po.totalAmount - po.paidAmount;
+        if (d.amount > due)
+          throw new HttpError(409, due > 0 ? `Only ${rupees(due)} is left to pay on ${po.poNumber}.` : `${po.poNumber} is already fully paid.`);
         branchId = po.branchId;
-        poRef = poRef ?? po.poNumber;
-        await db
+        reference ??= po.poNumber;
+        await tx
           .update(purchaseOrdersTable)
-          .set({ paidAmount: Math.min(po.totalAmount, po.paidAmount + d.amount) })
+          .set({ paidAmount: po.paidAmount + d.amount })
           .where(eq(purchaseOrdersTable.id, po.id));
       }
-    }
-
-    const [payment] = await db
-      .insert(supplierPaymentsTable)
-      .values({
-        supplierId: d.supplierId,
-        purchaseOrderId: d.purchaseOrderId ?? null,
+      const [row] = await tx
+        .insert(supplierPaymentsTable)
+        .values({
+          supplierId: supplier.id,
+          purchaseOrderId: d.purchaseOrderId ?? null,
+          amount: d.amount,
+          paymentMethod: d.paymentMethod,
+          reference,
+          notes: d.notes ?? null,
+        })
+        .returning();
+      await tx.insert(financeTransactionsTable).values({
+        branchId,
+        type: "expense",
+        category: "Purchases",
+        account: d.paymentMethod,
         amount: d.amount,
-        paymentMethod: d.paymentMethod,
-        reference: poRef,
-        notes: d.notes ?? null,
-      })
-      .returning();
-
-    // Auto-record in Finance & Accounting
-    await db.insert(financeTransactionsTable).values({
-      branchId,
-      type: "expense",
-      category: "Purchases",
-      account: d.paymentMethod,
-      amount: d.amount,
-      description: `Supplier payment to ${supplier.name}${poRef ? ` (${poRef})` : ""}`,
-      reference: poRef ?? `SUP-PAY-${payment.id}`,
-      transactionDate: new Date().toISOString().slice(0, 10),
+        description: `Supplier payment to ${supplier.name}${reference ? ` (${reference})` : ""}`,
+        reference: reference ?? `SUP-PAY-${row.id}`,
+        transactionDate: nowInPakistan().date,
+      });
+      return row;
     });
-
     res.status(201).json(payment);
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to record supplier payment");
     res.status(500).json({ error: "Failed to record supplier payment" });
   }

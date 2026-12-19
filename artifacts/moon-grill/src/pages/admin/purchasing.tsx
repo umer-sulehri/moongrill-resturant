@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { todayLocal } from "@/lib/format";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
@@ -29,8 +30,8 @@ export default function PurchasingPage() {
   const [poFilter, setPoFilter] = useState<"all" | "today" | "upcoming">("all");
   const [poForm, setPoForm] = useState({
     supplierId: "",
-    expectedDate: new Date().toISOString().slice(0, 10),
-    purchaseDate: new Date().toISOString().slice(0, 10),
+    expectedDate: todayLocal(),
+    purchaseDate: todayLocal(),
     collectorName: "",
     collectorPhone: "",
     receivingStore: "Main Store",
@@ -203,7 +204,7 @@ export default function PurchasingPage() {
               <tbody className="divide-y">
                 {(data?.purchaseOrders ?? [])
                   .filter((po) => {
-                    const today = new Date().toISOString().slice(0, 10);
+                    const today = todayLocal();
                     if (poFilter === "today") return po.createdAt.slice(0, 10) === today;
                     if (poFilter === "upcoming") return po.status !== "received";
                     return true;

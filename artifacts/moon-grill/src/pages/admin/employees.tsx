@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useListBranches } from "@workspace/api-client-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { todayLocal } from "@/lib/format";
 import { useAdminScope } from "@/lib/store";
 import { erpApi, type HrResponse } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
@@ -36,14 +37,14 @@ export default function EmployeesPage() {
     branchId: scope ? String(scope) : "",
     department: "Kitchen",
     designation: "",
-    joiningDate: new Date().toISOString().slice(0, 10),
+    joiningDate: todayLocal(),
     baseSalary: "45000",
     roleId: "",
   });
 
   const [attForm, setAttForm] = useState({
     employeeId: "",
-    date: new Date().toISOString().slice(0, 10),
+    date: todayLocal(),
     checkIn: "12:00",
     checkOut: "21:00",
     status: "present",
@@ -55,8 +56,8 @@ export default function EmployeesPage() {
   const [leaveForm, setLeaveForm] = useState({
     employeeId: "",
     leaveType: "casual",
-    startDate: new Date().toISOString().slice(0, 10),
-    endDate: new Date().toISOString().slice(0, 10),
+    startDate: todayLocal(),
+    endDate: todayLocal(),
     days: "1",
     reason: "",
   });

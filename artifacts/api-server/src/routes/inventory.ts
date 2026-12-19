@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, desc, asc, inArray } from "drizzle-orm";
+import { and, eq, desc, asc, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   db,
@@ -15,6 +15,11 @@ import {
   financeTransactionsTable,
 } from "@workspace/db";
 import { ensureErpSeeded } from "../lib/seedErp";
+import { HttpError } from "../lib/httpError";
+import { logger } from "../lib/logger";
+import { nowInPakistan } from "../lib/bookings";
+import { round3 } from "../lib/orderEffects";
+import { lockItem, moveStock } from "../lib/stock";
 
 const router: IRouter = Router();
 
@@ -107,7 +112,7 @@ router.get("/inventory", async (req: Request, res: Response) => {
     await ensureStoresAndCategories(branchId);
 
     const [items, suppliers, movements, stores, rawCategories, storeBalances] = await Promise.all([
-      db.select().from(inventoryItemsTable).orderBy(asc(inventoryItemsTable.name)),
+      db.select().from(inventoryItemsTable).where(eq(inventoryItemsTable.isActive, true)).orderBy(asc(inventoryItemsTable.name)),
       db.select().from(suppliersTable),
       db.select().from(stockMovementsTable).orderBy(desc(stockMovementsTable.createdAt)).limit(100),
       db.select().from(storesTable).orderBy(asc(storesTable.id)),
@@ -180,7 +185,10 @@ router.post("/inventory/items", async (req: Request, res: Response) => {
       return;
     }
     const d = parsed.data;
-    const existingItems = await db.select().from(inventoryItemsTable);
+    const existingItems = await db
+      .select()
+      .from(inventoryItemsTable)
+      .where(eq(inventoryItemsTable.isActive, true));
     if (
       existingItems.some(
         (it) =>
@@ -233,24 +241,39 @@ router.post("/inventory/items", async (req: Request, res: Response) => {
 
 router.patch("/inventory/items/:id", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
     const parsed = CreateInventorySchema.partial().safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid update" });
       return;
     }
-    const [updated] = await db
-      .update(inventoryItemsTable)
-      .set({ ...parsed.data, updatedAt: new Date() })
-      .where(eq(inventoryItemsTable.id, id))
-      .returning();
-    if (!updated) {
-      res.status(404).json({ error: "Ingredient not found" });
-      return;
-    }
+    // Only save what was sent: the schema's defaults are for new ingredients.
+    const sent = Object.fromEntries(
+      Object.entries(parsed.data).filter(([key]) => key in req.body && key !== "currentStock"),
+    );
+    const counted = "currentStock" in req.body ? parsed.data.currentStock : undefined;
+    const updated = await db.transaction(async (tx) => {
+      const item = await lockItem(tx, Number(req.params.id));
+      const [row] = await tx
+        .update(inventoryItemsTable)
+        .set({ ...sent, updatedAt: new Date() })
+        .where(eq(inventoryItemsTable.id, item.id))
+        .returning();
+      if (counted === undefined || counted === item.currentStock) return row;
+      const { currentStock } = await moveStock(tx, row, round3(counted - item.currentStock), {
+        movementType: "manual_adjustment",
+        reason: `Stock count corrected from ${item.currentStock} to ${counted}`,
+        reference: "COUNT",
+        actor: req.staff?.fullName ?? "Staff",
+      });
+      return { ...row, currentStock };
+    });
     res.json(updated);
   } catch (err) {
-    req.log.error({ err }, "Failed to update inventory item");
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to update ingredient");
     res.status(500).json({ error: "Failed to update ingredient" });
   }
 });
@@ -290,44 +313,42 @@ router.post("/inventory/categories", async (req: Request, res: Response) => {
 router.post("/inventory/stock-out", async (req: Request, res: Response) => {
   try {
     await ensureErpSeeded();
-    const inventoryItemId = Number(req.body.inventoryItemId);
     const toStoreName = String(req.body.toStoreName || "").trim();
     const fromStoreName = String(req.body.fromStoreName || "Main Store").trim();
-    const quantity = Math.abs(Number(req.body.quantity || 0));
-    const reason = String(req.body.reason || `Issued to ${toStoreName}`).trim();
-    const actor = String(req.body.actor || "Storekeeper").trim();
+    const quantity = round3(Number(req.body.quantity));
+    if (!Number(req.body.inventoryItemId) || !toStoreName || !(quantity > 0))
+      throw new HttpError(400, "Choose the ingredient, the kitchen and how much to give.");
 
-    if (!inventoryItemId || !toStoreName || quantity <= 0) {
-      res.status(400).json({ error: "inventoryItemId, toStoreName, and positive quantity are required" });
-      return;
-    }
+    const result = await db.transaction(async (tx) => {
+      const item = await lockItem(tx, Number(req.body.inventoryItemId));
+      const stores = await tx.select().from(storesTable).where(eq(storesTable.name, toStoreName));
+      const store = stores.find((s) => s.branchId === item.branchId) ?? stores[0];
+      if (!store) throw new HttpError(404, `There is no kitchen called "${toStoreName}".`);
 
-    const [item] = await db
-      .select()
-      .from(inventoryItemsTable)
-      .where(eq(inventoryItemsTable.id, inventoryItemId));
-    if (!item) { res.status(404).json({ error: "Raw material not found" }); return; }
-
-    const newStock = Math.max(0, Number((item.currentStock - quantity).toFixed(3)));
-    await db
-      .update(inventoryItemsTable)
-      .set({ currentStock: newStock, updatedAt: new Date() })
-      .where(eq(inventoryItemsTable.id, inventoryItemId));
-
-    const [store] = await db.select().from(storesTable).where(eq(storesTable.name, toStoreName));
-    if (store) {
-      const existingBalances = await db
+      const moved = await moveStock(tx, item, -quantity, {
+        movementType: "stock_out",
+        reference: `OUT-${toStoreName.toUpperCase().replace(/[^A-Z0-9]+/g, "")}`,
+        reason: String(req.body.reason || `Issued to ${toStoreName}`).trim(),
+        fromStoreName,
+        toStoreName,
+        actor: String(req.body.actor || req.staff?.fullName || "Storekeeper").trim(),
+      });
+      const [balance] = await tx
         .select()
         .from(storeStockBalancesTable)
-        .where(eq(storeStockBalancesTable.storeId, store.id));
-      const existing = existingBalances.find((b) => b.inventoryItemId === inventoryItemId);
-      if (existing) {
-        await db
+        .where(
+          and(
+            eq(storeStockBalancesTable.storeId, store.id),
+            eq(storeStockBalancesTable.inventoryItemId, item.id),
+          ),
+        );
+      if (balance)
+        await tx
           .update(storeStockBalancesTable)
-          .set({ quantity: Number((existing.quantity + quantity).toFixed(3)), updatedAt: new Date() })
-          .where(eq(storeStockBalancesTable.id, existing.id));
-      } else {
-        await db.insert(storeStockBalancesTable).values({
+          .set({ quantity: round3(balance.quantity + quantity), updatedAt: new Date() })
+          .where(eq(storeStockBalancesTable.id, balance.id));
+      else
+        await tx.insert(storeStockBalancesTable).values({
           storeId: store.id,
           storeName: store.name,
           inventoryItemId: item.id,
@@ -335,41 +356,38 @@ router.post("/inventory/stock-out", async (req: Request, res: Response) => {
           quantity,
           unit: item.unit,
         });
-      }
-    }
-
-    const [movement] = await db
-      .insert(stockMovementsTable)
-      .values({
-        inventoryItemId: item.id,
-        inventoryItemName: item.name,
-        branchId: item.branchId,
-        movementType: "stock_out",
-        quantity: -quantity,
-        unit: item.unit,
-        unitCost: item.unitCost,
-        totalCost: Math.round(quantity * item.unitCost),
-        reference: `OUT-${toStoreName.toUpperCase().replace(/[^A-Z0-9]+/g, "")}`,
-        reason,
-        fromStoreName,
-        toStoreName,
-        actor,
-      })
-      .returning();
-
-    res.status(201).json({ movement, currentStock: newStock });
+      return moved;
+    });
+    res.status(201).json(result);
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to give out stock");
+    res.status(500).json({ error: "Failed to give out stock" });
   }
 });
 
 router.delete("/inventory/items/:id", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
-    await db.delete(inventoryItemsTable).where(eq(inventoryItemsTable.id, id));
+    // Hidden, not erased: its stock history and recipes stay readable.
+    await db.transaction(async (tx) => {
+      const item = await lockItem(tx, Number(req.params.id));
+      if (item.currentStock > 0)
+        throw new HttpError(409, `${item.currentStock} ${item.unit} of ${item.name} is still in stock. Use it or record it as wasted first.`);
+      await tx
+        .update(inventoryItemsTable)
+        .set({ isActive: false, updatedAt: new Date() })
+        .where(eq(inventoryItemsTable.id, item.id));
+    });
     res.json({ deleted: true });
   } catch (err) {
-    req.log.error({ err }, "Failed to delete inventory item");
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to delete ingredient");
     res.status(500).json({ error: "Failed to delete ingredient" });
   }
 });
@@ -383,69 +401,48 @@ router.post("/inventory/movements", async (req: Request, res: Response) => {
       return;
     }
     const d = parsed.data;
-    const [item] = await db
-      .select()
-      .from(inventoryItemsTable)
-      .where(eq(inventoryItemsTable.id, d.inventoryItemId));
+    const out = ["wastage", "damage", "sale_consumption"].includes(d.movementType);
+    const quantity = out
+      ? -Math.abs(d.quantity)
+      : d.movementType === "purchase_receipt"
+        ? Math.abs(d.quantity)
+        : d.quantity;
+    if (!quantity) throw new HttpError(400, "Enter how much.");
 
-    if (!item) {
-      res.status(404).json({ error: "Inventory item not found" });
+    const result = await db.transaction(async (tx) => {
+      const item = await lockItem(tx, d.inventoryItemId);
+      const moved = await moveStock(
+        tx,
+        item,
+        quantity,
+        {
+          movementType: d.movementType,
+          reference: d.reference ?? null,
+          reason: d.reason,
+          actor: req.staff?.fullName ?? d.actor ?? "Staff",
+        },
+        d.expiryDate !== undefined ? { expiryDate: d.expiryDate } : {},
+      );
+      // The cost of waste is shown in Finance.
+      if ((d.movementType === "wastage" || d.movementType === "damage") && moved.movement.totalCost > 0)
+        await tx.insert(financeTransactionsTable).values({
+          branchId: item.branchId,
+          type: "expense",
+          category: "Wastage",
+          account: "cash",
+          amount: moved.movement.totalCost,
+          description: `${d.movementType === "wastage" ? "Stock Wastage" : "Damaged Stock"}: ${item.name} (${Math.abs(quantity)} ${item.unit}) — ${d.reason}`,
+          reference: d.reference ?? `WST-${moved.movement.id}`,
+          transactionDate: nowInPakistan().date,
+        });
+      return moved;
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
       return;
     }
-
-    // Normalize quantity sign: wastage/damage/sale_consumption are always negative out-flows
-    const signedQty =
-      d.movementType === "wastage" || d.movementType === "damage" || d.movementType === "sale_consumption"
-        ? -Math.abs(d.quantity)
-        : d.movementType === "purchase_receipt"
-          ? Math.abs(d.quantity)
-          : d.quantity;
-
-    const nextStock = Math.max(0, Math.round((item.currentStock + signedQty) * 1000) / 1000);
-    const totalCost = Math.round(Math.abs(signedQty) * item.unitCost);
-
-    const [movement] = await db
-      .insert(stockMovementsTable)
-      .values({
-        inventoryItemId: item.id,
-        inventoryItemName: item.name,
-        branchId: item.branchId,
-        movementType: d.movementType,
-        quantity: signedQty,
-        unit: item.unit,
-        unitCost: item.unitCost,
-        totalCost,
-        reference: d.reference ?? null,
-        reason: d.reason,
-        actor: d.actor ?? "Admin",
-      })
-      .returning();
-
-    await db
-      .update(inventoryItemsTable)
-      .set({
-        currentStock: nextStock,
-        expiryDate: d.expiryDate !== undefined ? d.expiryDate : item.expiryDate,
-        updatedAt: new Date(),
-      })
-      .where(eq(inventoryItemsTable.id, item.id));
-
-    // Also record wastage/damage cost in finance ledger for P&L visibility
-    if ((d.movementType === "wastage" || d.movementType === "damage") && totalCost > 0) {
-      await db.insert(financeTransactionsTable).values({
-        branchId: item.branchId,
-        type: "expense",
-        category: "Wastage",
-        account: "cash",
-        amount: totalCost,
-        description: `${d.movementType === "wastage" ? "Stock Wastage" : "Damaged Stock"}: ${item.name} (${Math.abs(signedQty)} ${item.unit}) — ${d.reason}`,
-        reference: d.reference ?? `WST-${movement.id}`,
-        transactionDate: new Date().toISOString().slice(0, 10),
-      });
-    }
-
-    res.status(201).json({ movement, currentStock: nextStock });
-  } catch (err) {
     req.log.error({ err }, "Failed to record stock movement");
     res.status(500).json({ error: "Failed to record stock movement" });
   }
@@ -629,45 +626,38 @@ export async function deductRecipeStockForOrder(
       ingsByRecipe.set(ing.recipeId, arr);
     }
 
-    for (const line of lines) {
-      const recipe = recipeByMenu.get(line.menuItemId);
-      if (!recipe) continue;
-      const ings = ingsByRecipe.get(recipe.id) ?? [];
-      const multiplier = line.quantity / Math.max(1, recipe.yieldServings);
-
-      for (const ing of ings) {
-        const consumedQty = Math.round(ing.quantity * multiplier * 1000) / 1000;
-        if (consumedQty <= 0) continue;
-
-        const [inv] = await db
-          .select()
-          .from(inventoryItemsTable)
-          .where(eq(inventoryItemsTable.id, ing.inventoryItemId));
-        if (!inv) continue;
-
-        const nextStock = Math.max(0, Math.round((inv.currentStock - consumedQty) * 1000) / 1000);
-        await db
-          .update(inventoryItemsTable)
-          .set({ currentStock: nextStock, updatedAt: new Date() })
-          .where(eq(inventoryItemsTable.id, inv.id));
-
-        await db.insert(stockMovementsTable).values({
-          inventoryItemId: inv.id,
-          inventoryItemName: inv.name,
-          branchId,
-          movementType: "sale_consumption",
-          quantity: -consumedQty,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          totalCost: Math.round(consumedQty * inv.unitCost),
-          reference: orderNumber,
-          reason: `Auto-deducted for ${line.quantity}x ${line.itemName}`,
-          actor: "Auto-Recipe Engine",
-        });
+    await db.transaction(async (tx) => {
+      // Always lock ingredients in the same order, so two orders cannot block each other.
+      const items = await tx
+        .select()
+        .from(inventoryItemsTable)
+        .where(inArray(inventoryItemsTable.id, [...new Set(recipeIngs.map((i) => i.inventoryItemId))]))
+        .orderBy(inventoryItemsTable.id)
+        .for("update");
+      const left = new Map(items.map((i) => [i.id, i]));
+      for (const line of lines) {
+        const recipe = recipeByMenu.get(line.menuItemId);
+        if (!recipe) continue;
+        for (const ing of ingsByRecipe.get(recipe.id) ?? []) {
+          const item = left.get(ing.inventoryItemId);
+          const needed = round3((ing.quantity * line.quantity) / Math.max(1, recipe.yieldServings));
+          if (!item || needed <= 0) continue;
+          // The kitchen may cook with stock nobody recorded, so an order is never refused here.
+          const taken = Math.min(needed, item.currentStock);
+          const { currentStock } = await moveStock(tx, item, -taken, {
+            movementType: "sale_consumption",
+            branchId,
+            reference: orderNumber,
+            reason: `Auto-deducted for ${line.quantity}x ${line.itemName}${taken < needed ? ` (needed ${needed}, only ${taken} in stock)` : ""}`,
+            actor: "Auto-Recipe Engine",
+          });
+          left.set(item.id, { ...item, currentStock });
+        }
       }
-    }
-  } catch {
-    // Non-blocking: never fail customer order placement if stock deduction encounters an issue
+    });
+  } catch (err) {
+    // An order is never lost because stock could not be updated, but it must be visible.
+    logger.error({ err, orderNumber }, "Could not deduct ingredients");
   }
 }
 
