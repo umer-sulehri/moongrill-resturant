@@ -14,18 +14,22 @@ Updated 19 December 2026. The other files in this folder are the audit made befo
 
 **Staff screens.** Plain names, steps at the top of each page, job buttons on Home, one-tap kitchen buttons. Each person lands on their own work.
 
+**Tables.** A dine-in order taken by staff marks its table busy, and completing the last order frees it (T4). A table with an open order cannot be closed or renamed by mistake. Joined tables share their orders and become free together.
+
+**Bills.** One order has one bill, and making it again refreshes the same bill (M4). An extra discount needs a written reason. An order is completed only after payment, except cash on delivery.
+
+**Stock.** Stock never goes below zero (K1). Goods are received once, and a supplier is never overpaid (K2). Every change has a record (K3). Deleted ingredients are hidden and keep their history (K4). Orders cancelled before cooking give ingredients back (K5).
+
+**Rider cash and finance.** The server adds up what a rider owes, and a short or extra amount needs a reason and appears in Finance (M5). Income counts only money received (M6). Delivery areas have one list, on the Branches page, used by checkout too (T7).
+
+Every finding marked S, M, K or T in the audit is now fixed and covered by automated tests or a browser check.
+
 ## Still open
 
-| Finding | What is wrong today | Phase |
-|---|---|---|
-| M4 | One order can have several bills | 4 |
-| M5 | Rider cash can be closed even when short | 8 |
-| M6 | Finance counts unpaid orders as income | 7 |
-| K1, K2 | More stock can be issued than exists; a purchase can be received twice | 6 |
-| K3, K4, K5 | Stock edits without a record; deleting an item deletes its history; cancelled orders do not return ingredients | 6 |
-| T4 | A POS dine-in order does not mark its table busy | 3 |
-| T7 | Areas edited on the Delivery page do not change checkout. Edit them on the Branches page | 8 |
+- Payroll needs the same protection against double payment, and leave and attendance rules.
+- Baseline migration, audit log and `NUMERIC` money columns.
+- Reports, notifications, customer history and the desktop POS.
+- Transactions in Finance can still be deleted without a trace.
+- Sample stock, suppliers, staff and finance records must be cleared before real accounts are kept.
 
-Also open: baseline migration, audit log, `NUMERIC` money columns, reports, notifications and the desktop POS. See [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md).
-
-**Until phase 6 and 7 are done, do not rely on the Stock and Finance totals for real accounts.**
+See [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md).

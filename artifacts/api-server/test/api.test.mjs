@@ -59,7 +59,7 @@ before(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
   branches = await q("select id from branches order by id");
-  const people = [["super", "super-admin", null], ["owner1", "owner", 0], ["cashier1", "cashier", 0], ["cashier2", "cashier", 1], ["chef1", "chef", 0], ["hr1", "hr-manager", 0]];
+  const people = [["super", "super-admin", null], ["owner1", "owner", 0], ["cashier1", "cashier", 0], ["cashier2", "cashier", 1], ["chef1", "chef", 0], ["hr1", "hr-manager", 0], ["stock1", "inventory-manager", 0], ["money1", "accountant", 0]];
   for (const [name, role, b] of people) {
     await q(
       `insert into staff_users (username, full_name, password_hash, role_id, branch_id)
@@ -212,6 +212,8 @@ test("the kitchen sees each dish's progress but cannot complete or cancel", asyn
   const set = (status, who) => api("PATCH", `/orders/${body.id}/status`, { status }, who).then((r) => r.status);
   assert.equal(await set("preparing", "chef1"), 200);
   assert.equal(await set("cancelled", "chef1"), 403);
+  assert.equal(await set("completed", "cashier1"), 409, "pay first");
+  assert.equal((await api("PATCH", `/orders/${body.id}/payment`, { paymentStatus: "verified" }, "cashier1")).status, 200);
   assert.equal(await set("completed", "cashier1"), 200);
   assert.equal(await set("pending", "cashier1"), 400);
   const bump = (kitchenStatus) => api("POST", `/orders/${body.id}/items/bump`, { kitchenStatus }, "chef1").then((r) => r.status);
@@ -223,6 +225,156 @@ test("counter takeaway is paid, table and delivery orders are not paid yet", asy
   const pos = (extra) => api("POST", "/orders", order({ channel: "pos", paymentMethod: "cash_at_restaurant", ...extra }), "cashier1").then((r) => r.body.paymentStatus);
   assert.equal(await pos({ orderType: "pickup" }), "verified");
   assert.equal(await pos({ orderType: "dine_in", tableNumber: "T-01" }), "unpaid");
+});
+
+const newTable = async () => {
+  const name = `X${crypto.randomBytes(3).toString("hex")}`;
+  const [t] = await q("insert into restaurant_tables (branch_id, name, section, capacity, status) values ($1, $2, 'Test', 4, 'available') returning id, name", [branches[0].id, name]);
+  return { ...t, now: async () => (await q("select status, active_session_id from restaurant_tables where id=$1", [t.id]))[0] };
+};
+const posOrder = async (extra) => (await api("POST", "/orders", order({ channel: "pos", orderType: "dine_in", ...extra }), "cashier1")).body;
+
+test("a table is busy while its order is open, and free when it is completed", async () => {
+  const t = await newTable();
+  const [a, b] = await Promise.all([posOrder({ tableNumber: t.name }), posOrder({ tableNumber: t.name })]);
+  assert.equal((await t.now()).status, "occupied");
+  assert.equal((await q("select count(*)::int n from table_sessions where table_id=$1", [t.id]))[0].n, 1);
+  assert.equal((await api("POST", `/tables/${t.id}/close-session`, {}, "cashier1")).status, 409);
+  assert.equal((await api("PATCH", `/tables/${t.id}`, { status: "available" }, "cashier1")).status, 409);
+  for (const [o, after] of [[a, "occupied"], [b, "available"]]) {
+    await api("PATCH", `/orders/${o.id}/payment`, { paymentStatus: "verified" }, "cashier1");
+    assert.equal((await api("PATCH", `/orders/${o.id}/status`, { status: "completed" }, "cashier1")).status, 200);
+    assert.equal((await t.now()).status, after);
+  }
+});
+
+test("joined tables share one bill and become free together", async () => {
+  const [a, b] = [await newTable(), await newTable()];
+  const o = await posOrder({ tableNumber: a.name });
+  assert.equal((await api("POST", `/tables/${a.id}/merge`, { targetTableId: a.id }, "cashier1")).status, 400);
+  assert.equal((await api("POST", `/tables/${a.id}/merge`, { targetTableId: b.id }, "cashier1")).status, 200);
+  assert.equal((await api("GET", `/orders/${o.id}`, undefined, "cashier1")).body.tableNumber, b.name);
+  await api("PATCH", `/orders/${o.id}/payment`, { paymentStatus: "verified" }, "cashier1");
+  await api("PATCH", `/orders/${o.id}/status`, { status: "completed" }, "cashier1");
+  assert.deepEqual([(await a.now()).status, (await b.now()).status], ["available", "available"]);
+});
+
+test("one order has one bill, and its total follows the order", async () => {
+  const o = await posOrder({ tableNumber: null });
+  const bill = (extra = {}) => api("POST", "/billing", { orderId: o.id, paymentStatus: "unpaid", ...extra }, "cashier1");
+  const made = await Promise.all([bill(), bill(), bill()]);
+  assert.ok(made.every((r) => r.status === 201), JSON.stringify(made[0].body));
+  assert.equal(new Set(made.map((r) => r.body.id)).size, 1);
+  assert.equal((await bill({ discountAmount: 1e6, notes: "x" })).status, 400);
+  assert.equal((await bill({ discountAmount: 50 })).status, 400, "a discount needs a reason");
+  assert.equal((await bill({ discountAmount: 50, notes: "late food" })).status, 201);
+  const id = made[0].body.id;
+  const pay = (amountPaid) => api("PATCH", `/billing/${id}/pay`, amountPaid === undefined ? {} : { amountPaid }, "cashier1").then((r) => r.status);
+  assert.equal(await pay(1), 400);
+  await api("POST", `/orders/${o.id}/items`, { items: [{ menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 1 }] }, "cashier1");
+  assert.equal(await pay(), 409, "dishes were added after the bill");
+  const last = (await bill()).body;
+  assert.equal(await pay(), 200);
+  assert.equal(await pay(), 409);
+  assert.equal((await bill()).status, 409);
+  const done = (await api("GET", `/orders/${o.id}`, undefined, "cashier1")).body;
+  assert.equal(done.paymentStatus, "verified");
+  assert.equal(done.grandTotal, last.grandTotal);
+});
+
+const newItem = async (currentStock) => {
+  const name = `Test ${crypto.randomBytes(4).toString("hex")}`;
+  const r = await api("POST", "/inventory/items", { branchId: branches[0].id, sku: name, name, category: "Poultry", unit: "kg", currentStock, unitCost: 100 }, "stock1");
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const id = r.body.id;
+  return {
+    id, name,
+    // The balance must always equal the sum of its records.
+    stock: async () => {
+      const [x] = await q("select i.current_stock::float a, coalesce((select sum(quantity) from stock_movements where inventory_item_id=i.id),0)::float b from inventory_items i where id=$1", [id]);
+      assert.ok(Math.abs(x.a - x.b) < 1e-6, `stock ${x.a} but records say ${x.b}`);
+      return x.a;
+    },
+  };
+};
+
+test("stock never goes below zero and every change is recorded", async () => {
+  const item = await newItem(10);
+  const out = await Promise.all(Array.from({ length: 5 }, () => api("POST", "/inventory/stock-out", { inventoryItemId: item.id, toStoreName: "BarbiQ", quantity: 4 }, "stock1")));
+  assert.equal(out.filter((r) => r.status === 201).length, 2);
+  assert.equal(await item.stock(), 2);
+  assert.equal((await api("POST", "/inventory/movements", { inventoryItemId: item.id, movementType: "wastage", quantity: 5, reason: "x" }, "stock1")).status, 409);
+  assert.equal((await api("PATCH", `/inventory/items/${item.id}`, { currentStock: 7 }, "stock1")).status, 200);
+  assert.equal(await item.stock(), 7);
+  assert.equal((await api("PATCH", `/inventory/items/${item.id}`, { minStock: 1 }, "stock1")).body.currentStock, 7, "editing one field keeps the rest");
+  assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 409);
+  await api("POST", "/inventory/movements", { inventoryItemId: item.id, movementType: "wastage", quantity: 7, reason: "spoiled" }, "stock1");
+  assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 200);
+  assert.ok((await q("select count(*)::int n from stock_movements where inventory_item_id=$1", [item.id]))[0].n >= 5, "history stays");
+  assert.ok(!(await api("GET", "/inventory", undefined, "stock1")).body.items.some((i) => i.id === item.id));
+});
+
+test("goods are received once, and suppliers are not overpaid", async () => {
+  const item = await newItem(0);
+  const supplier = (await api("POST", "/purchasing/suppliers", { name: item.name, phone: "03001234567" }, "stock1")).body;
+  const po = (await api("POST", "/purchasing/orders", { supplierId: supplier.id, branchId: branches[0].id, items: [{ inventoryItemId: item.id, quantity: 10, unitCost: 100 }] }, "stock1")).body;
+  const got = await Promise.all(Array.from({ length: 4 }, () => api("POST", `/purchasing/orders/${po.id}/receive`, {}, "stock1")));
+  assert.deepEqual(got.map((r) => r.status).sort(), [200, 409, 409, 409]);
+  assert.equal(await item.stock(), 10);
+  const pay = await Promise.all([600, 600].map((amount) => api("POST", "/purchasing/payments", { supplierId: supplier.id, purchaseOrderId: po.id, amount }, "stock1")));
+  assert.deepEqual(pay.map((r) => r.status).sort(), [201, 409]);
+});
+
+test("an order cancelled before cooking gives its ingredients back", async () => {
+  const item = await newItem(10);
+  const [recipe] = await q("insert into recipes (menu_item_id, menu_item_name, name) values ($1, 'Test', 'Test') returning id", [dish.id]);
+  await q("insert into recipe_ingredients (recipe_id, inventory_item_id, inventory_item_name, quantity, unit) values ($1, $2, 'Test', 3, 'kg')", [recipe.id, item.id]);
+  await q("update recipes set is_active = (id = $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  try {
+    const set = (o, status) => api("PATCH", `/orders/${o.id}/status`, { status }, "cashier1");
+    const a = await posOrder(), b = await posOrder();
+    assert.equal(await item.stock(), 4);
+    await set(a, "cancelled");
+    assert.equal(await item.stock(), 7);
+    await set(b, "preparing");
+    await set(b, "cancelled");
+    assert.equal(await item.stock(), 7, "cooked food does not come back");
+    await Promise.all([posOrder(), posOrder(), posOrder()]);
+    assert.equal(await item.stock(), 0);
+  } finally {
+    await q("update recipes set is_active = (id <> $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  }
+});
+
+test("rider cash: the server counts it, and a difference needs a reason", async () => {
+  const [zone] = (await api("GET", "/branches")).body[0].deliveryZones;
+  assert.ok((await api("GET", "/delivery", undefined, "cashier1")).body.zones.some((z) => z.name === zone.name), "same areas as checkout");
+  const rider = (await api("POST", "/delivery/riders", { name: "Test rider", phone: "0300" }, "cashier1")).body;
+  const o = (await api("POST", "/orders", order({ orderType: "delivery", paymentMethod: "cod", deliveryAddress: "Street 1", deliveryZone: zone.name, items: [{ menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 5 }] }))).body;
+  const step = (body) => api("PATCH", `/delivery/orders/${o.id}`, body, "cashier1").then((r) => r.status);
+  const give = (handedOverAmount, notes) => api("POST", "/delivery/handovers", { riderId: rider.id, orderIds: [o.id], expectedAmount: 1, handedOverAmount, notes }, "cashier1");
+  assert.equal(await step({ deliveryStatus: "out_for_delivery" }), 409, "needs a rider");
+  assert.equal(await step({ deliveryRiderId: rider.id, deliveryStatus: "out_for_delivery" }), 200);
+  assert.equal((await give(o.grandTotal)).status, 409, "not delivered yet");
+  assert.equal(await step({ deliveryStatus: "delivered", codCollected: true }), 200);
+  assert.equal((await give(1)).status, 409);
+  const short = await give(o.grandTotal - 100, "lost a note");
+  assert.equal(short.status, 201, JSON.stringify(short.body));
+  assert.equal(short.body.variance, -100);
+  assert.equal((await give(o.grandTotal)).status, 409, "only once");
+});
+
+test("finance counts only money that was received", async () => {
+  const pnl = async () => (await api("GET", "/finance", undefined, "money1")).body;
+  const before = await pnl();
+  const o = await posOrder();
+  const unpaid = await pnl();
+  assert.equal(unpaid.pnl.orderRevenue, before.pnl.orderRevenue);
+  assert.equal(unpaid.pnl.unpaidOrders, before.pnl.unpaidOrders + o.grandTotal);
+  await api("POST", "/billing", { orderId: o.id, paymentMethod: "card" }, "cashier1");
+  const paid = await pnl();
+  assert.equal(paid.pnl.orderRevenue, before.pnl.orderRevenue + o.grandTotal);
+  assert.equal(paid.accounts.bank, before.accounts.bank + o.grandTotal);
 });
 
 test("bookings: no past dates, no overbooking", async () => {
