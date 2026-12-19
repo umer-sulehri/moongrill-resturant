@@ -311,6 +311,11 @@ export const erpApi = {
     req(`/orders/${orderId}/charges`, { method: "POST", body: JSON.stringify(charge) }),
   removeOrderCharge: (orderId: number, chargeId: number) =>
     req(`/orders/${orderId}/charges/${chargeId}`, { method: "DELETE" }),
+  /** left is the amount the screen showed as still to pay, so pressing twice never counts twice. */
+  addOrderPayment: (orderId: number, payment: { amount: number; method: string; left: number }) =>
+    req(`/orders/${orderId}/payments`, { method: "POST", body: JSON.stringify(payment) }),
+  removeOrderPayment: (orderId: number, paymentId: number) =>
+    req(`/orders/${orderId}/payments/${paymentId}`, { method: "DELETE" }),
   addOrderItems: (
     orderId: number,
     body: {
@@ -457,6 +462,8 @@ export interface OrderBillRecord {
   dailyNumber?: number | null;
   deliveryFee: number;
   grandTotal: number;
+  /** Paid before this bill. */
+  advanceAmount?: number;
   paymentMethod: string;
   paymentStatus: string;
   amountPaid: number;
@@ -485,6 +492,7 @@ export interface BillingResponse {
     taxAmount: number;
     serviceCharge: number;
     totalAmount: number;
+    advanceAmount?: number;
     status: string;
     paymentStatus: string;
     paymentMethod: string;

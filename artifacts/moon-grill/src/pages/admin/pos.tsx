@@ -18,7 +18,7 @@ import { useAdminScope } from "@/lib/store";
 import { returningGuest } from "@/lib/guest";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
-import { pkr, uid, errMsg, orderCharges, orderLabel, ago, since, STAGE, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
+import { pkr, uid, errMsg, orderCharges, orderLabel, leftToPay, PAY, ago, since, STAGE, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +88,8 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const [addr, setAddr] = useState("");
   const [zone, setZone] = useState("");
   const [rider, setRider] = useState<number | null>(null);
-  const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | "later" | null>(null);
+  const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | "later" | "advance" | null>(null);
+  const [advance, setAdvance] = useState({ amount: "", method: "" });
 
   const [tab, setTab] = useState<number | "popular" | "extras" | null>(null);
   const [subcat, setSubcat] = useState<number | null>(null);
@@ -192,7 +193,10 @@ function TakeOrder({ branchId }: { branchId: number }) {
     ...(cfg?.qrPaymentEnabled ? (["qr_payment"] as const) : []),
   ];
   // A dine-in guest pays with the bill. A takeaway guest pays when collecting, unless staff take the money now.
-  const pay = type !== "dine_in" && payChoice && payChoice !== "later" && pays.includes(payChoice) ? payChoice : pays[0];
+  const pay = type !== "dine_in" && payChoice && payChoice !== "later" && payChoice !== "advance" && pays.includes(payChoice) ? payChoice : pays[0];
+  // Part of the money now, the rest to the rider.
+  const inAdvance = type === "delivery" && payChoice === "advance" && !addTo;
+  const advanceAmount = Number(advance.amount);
   const payLater = type === "pickup" && (payChoice === null || payChoice === "later");
 
   const wrongType = lines.find((l) => { const it = items.find((i) => i.id === l.menuItemId); return it && !soldAs(it, type); });
@@ -207,6 +211,10 @@ function TakeOrder({ branchId }: { branchId: number }) {
     : phone.trim().length < 5 ? ["Write the phone number", "pos-where"]
     : !addr.trim() ? ["Write the address", "pos-where"]
     : !area ? ["Choose the delivery area", "pos-where"]
+    : !inAdvance ? null
+    : !(Number.isInteger(advanceAmount) && advanceAmount > 0) ? ["Write the advance amount", "pos-ticket"]
+    : advanceAmount > total ? [`The advance is more than ${pkr(total)}`, "pos-ticket"]
+    : !advance.method ? ["How was the advance paid?", "pos-ticket"]
     : null;
   // The "See order" bar is only needed while the order itself is out of sight.
   const ticket = useRef<HTMLElement>(null);
@@ -224,7 +232,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
     setProblem(null);
     // Nothing of this guest may stay for the next one.
     setLines([]); setTable(""); setSeparate(false); setOpenId(0); setPack(false); setNoteFor(null);
-    setName(""); setPhone(""); setAddr(""); setZone(""); setRider(null); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
+    setName(""); setPhone(""); setAddr(""); setZone(""); setRider(null); setPayChoice(null); setAdvance({ amount: "", method: "" }); setQ(""); setTab(null); setSubcat(null);
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
     for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey(), ["delivery"]]) qc.invalidateQueries({ queryKey });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -261,6 +269,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
           deliveryAddress: type === "delivery" ? addr.trim() : null,
           deliveryZone: type === "delivery" ? zone : null,
           deliveryRiderId: type === "delivery" ? rider : null,
+          ...(inAdvance ? { advance: { amount: advanceAmount, method: advance.method as "cash" } } : {}),
           items: wanted,
         },
       },
@@ -290,7 +299,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const alerts = [
     { id: "ready", title: "Ready to serve", text: ready.length ? `${ready.length}: ${orderLabel(ready[0])}` : "None", list: ready, tone: "border-emerald-400 bg-emerald-100 text-emerald-950" },
     { id: "longest", title: "Waiting longest", text: cooking[0] ? `${orderLabel(cooking[0])}, ${since(cooking[0].createdAt)}` : "Nobody", list: cooking, tone: cooking[0] && isLate(cooking[0]) ? "border-red-400 bg-red-100 text-red-950" : "border-yellow-400 bg-yellow-100 text-yellow-950" },
-    { id: "unpaid", title: "Still to collect", text: unpaid.length ? `${pkr(unpaid.reduce((n, o) => n + o.grandTotal, 0))} (${unpaid.length})` : "Nothing", list: unpaid, tone: "border-amber-300 bg-amber-50 text-amber-950" },
+    { id: "unpaid", title: "Still to collect", text: unpaid.length ? `${pkr(unpaid.reduce((n, o) => n + leftToPay(o), 0))} (${unpaid.length})` : "Nothing", list: unpaid, tone: "border-amber-300 bg-amber-50 text-amber-950" },
   ];
   const alertBar = (
     <>
@@ -584,16 +593,30 @@ function TakeOrder({ branchId }: { branchId: number }) {
           {addTo && <OrderSoFar key={addTo.id} order={addTo} warn={warn} />}
         </div>
 
-        <div className="shrink-0 space-y-2 border-t p-3">
-          {lines.length > 0 && !addTo && type !== "dine_in" && (type === "pickup" || pays.length > 1) && (
-            <div className="space-y-1.5">
+        {/* On a short screen the payment choices scroll, so the main button never goes out of sight. */}
+          {lines.length > 0 && !addTo && type !== "dine_in" && (
+            <div className="min-h-0 space-y-1.5 overflow-y-auto border-t px-3 pt-2">
               <p className="text-sm font-medium">{type === "pickup" ? "When does the guest pay?" : "How will the guest pay?"}</p>
               <div className="flex flex-wrap gap-1.5">
                 {type === "pickup" && <button type="button" data-testid="pos-pay-later" aria-pressed={payLater} onClick={() => setPayChoice("later")} className={cn("w-full rounded-lg border-2 px-2 py-2 text-sm font-medium", payLater ? "border-primary bg-primary/5 text-primary" : "border-border")}>Later, when collecting</button>}
-                {pays.map((m) => <button key={m} type="button" data-testid={`pos-pay-${m}`} aria-pressed={pay === m && !payLater} onClick={() => setPayChoice(m)} className={cn("flex-1 rounded-lg border-2 px-2 py-2 text-sm font-medium", pay === m && !payLater ? "border-primary bg-primary/5 text-primary" : "border-border")}>{m === "cash_at_restaurant" ? "Cash now" : METHOD_LABEL[m]}</button>)}
+                {pays.map((m) => <button key={m} type="button" data-testid={`pos-pay-${m}`} aria-pressed={pay === m && !payLater && !inAdvance} onClick={() => setPayChoice(m)} className={cn("flex-1 rounded-lg border-2 px-2 py-2 text-sm font-medium", pay === m && !payLater && !inAdvance ? "border-primary bg-primary/5 text-primary" : "border-border")}>{m === "cash_at_restaurant" ? "Cash now" : METHOD_LABEL[m]}</button>)}
+                {type === "delivery" && <button type="button" data-testid="pos-pay-advance" aria-pressed={inAdvance} onClick={() => setPayChoice("advance")} className={cn("flex-1 rounded-lg border-2 px-2 py-2 text-sm font-medium", inAdvance ? "border-primary bg-primary/5 text-primary" : "border-border")}>Advance payment</button>}
               </div>
+              {inAdvance && (
+                <div className="space-y-1.5" data-testid="pos-advance-form">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input type="number" inputMode="numeric" min={1} aria-label="Advance in rupees" placeholder="Advance, Rs." value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} className="h-10" data-testid="pos-new-advance" />
+                    <select aria-label="How was the advance paid?" value={advance.method} onChange={(e) => setAdvance({ ...advance, method: e.target.value })} data-testid="pos-new-advance-method" className="h-10 w-full rounded-lg border bg-background px-2 text-sm">
+                      <option value="">Paid by</option>
+                      {PAY.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
+                    </select>
+                  </div>
+                  {advanceAmount > 0 && advanceAmount <= total && <p className="text-sm">{advanceAmount === total ? "Everything is paid. The rider collects nothing." : <>The rider collects <b className="tabular-nums">{pkr(total - advanceAmount)}</b>.</>}</p>}
+                </div>
+              )}
             </div>
           )}
+        <div className={cn("shrink-0 space-y-2 p-3", !(lines.length > 0 && !addTo && type !== "dine_in") && "border-t")}>
           {addTo && <OrderActions key={addTo.id} order={addTo} branch={data?.branch} warn={warn} adding={lines.length > 0} onFinished={(text) => finished(0, "", text, "")} />}
           {(!addTo || lines.length > 0) && (
             <>

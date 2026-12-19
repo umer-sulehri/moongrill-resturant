@@ -5,7 +5,7 @@ import type { Branch, Order } from "@workspace/api-client-react";
 import type { OrderBillRecord } from "@/lib/erp-api";
 import { Button } from "@/components/ui/button";
 import { Moon } from "@/components/pill";
-import { METHOD_LABEL, TYPE_LABEL, orderLabel, pkr } from "@/lib/format";
+import { METHOD_LABEL, TYPE_LABEL, advancePaid, orderLabel, pkr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export interface ReceiptData {
@@ -22,6 +22,7 @@ export interface ReceiptData {
   items: Array<{ name: string; variantName?: string | null; quantity: number; lineTotal: number }>;
   rows: Array<[name: string, amount: number]>;
   total: number;
+  advance?: number;
   paid: boolean;
   method: string;
   amountPaid?: number;
@@ -38,7 +39,7 @@ export function orderReceipt(o: Order, branch?: Pick<Branch, "name" | "address" 
     address: [o.deliveryAddress, o.deliveryZone].filter(Boolean).join(", ") || null,
     items: o.items.map((i) => ({ name: i.itemName, variantName: [i.variantName, ...i.addons.map((a) => a.optionName)].filter(Boolean).join(", "), quantity: i.quantity, lineTotal: i.lineTotal })),
     rows: [["Dishes", o.subtotal], ["Discount", -o.discountAmount], ["Tax", o.taxAmount], ["Service", o.serviceChargeAmount], ["Delivery", o.deliveryFee], ...(o.extraCharges ?? []).map((c): [string, number] => [c.name, c.amount])],
-    total: o.grandTotal, paid: o.paymentStatus === "verified", method: o.paymentMethod,
+    total: o.grandTotal, advance: advancePaid(o), paid: o.paymentStatus === "verified", method: o.paymentMethod,
   };
 }
 
@@ -48,7 +49,7 @@ export function billReceipt(b: OrderBillRecord): ReceiptData {
     label: orderLabel({ ...b, tableNumber: b.tableLabel }), number: b.billNumber, branchName: b.branchName, branchAddress: b.branchAddress, branchPhone: b.branchPhone,
     date: b.createdAt, orderType: b.orderType, guest: b.customerName, phone: realPhone(b.customerPhone), items: b.items,
     rows: [["Dishes", b.subtotal], ["Discount", -b.discountAmount], ["Tax", b.taxAmount], ["Service", b.serviceCharge], ["Delivery", b.deliveryFee], ...(b.extraCharges ?? []).map((c): [string, number] => [c.name, c.amount])],
-    total: b.grandTotal, paid: b.paymentStatus === "paid", method: b.paymentMethod, amountPaid: b.amountPaid, changeDue: b.changeDue,
+    total: b.grandTotal, advance: b.advanceAmount, paid: b.paymentStatus === "paid", method: b.paymentMethod, amountPaid: b.amountPaid, changeDue: b.changeDue,
   };
 }
 
@@ -92,7 +93,8 @@ export function ReceiptDialog({ data: r, onClose }: { data: ReceiptData; onClose
           <div className="space-y-0.5 py-2">
             {r.rows.filter(([, v]) => v !== 0).map(([k, v], i) => <div key={i}>{line(k, pkr(v))}</div>)}
             <div className="border-t border-dashed border-neutral-400 pt-1.5 text-base">{line("Total", pkr(r.total), true)}</div>
-            {r.paid ? line("Paid by", METHOD_LABEL[r.method] ?? METHOD_LABEL.cash_at_restaurant) : line("Not paid yet", pkr(r.total), true)}
+            {Boolean(r.advance) && line("Advance paid", pkr(r.advance))}
+            {r.paid ? line(r.advance ? "Rest paid by" : "Paid by", METHOD_LABEL[r.method] ?? METHOD_LABEL.cash_at_restaurant) : line(r.advance ? "Left to pay" : "Not paid yet", pkr(r.total - (r.advance ?? 0)), true)}
             {r.paid && Boolean(r.changeDue) && <>{line("Received", pkr(r.amountPaid ?? 0))}{line("Change", pkr(r.changeDue ?? 0))}</>}
           </div>
           <p className="border-t border-dashed border-neutral-400 pt-2 text-center">Thank you for coming to Moon Grill</p>

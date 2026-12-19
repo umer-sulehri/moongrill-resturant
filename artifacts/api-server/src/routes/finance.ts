@@ -8,6 +8,7 @@ import {
   purchaseOrdersTable,
   payrollRecordsTable,
 } from "@workspace/db";
+import { advancePaid, moneyReceived, sumReceived } from "../lib/payments";
 import { ensureErpSeeded } from "../lib/seedErp";
 
 const router: IRouter = Router();
@@ -63,11 +64,11 @@ router.get("/finance", async (req: Request, res: Response) => {
         : payrolls;
 
     // Only money that was really received counts as income.
-    const paidOrders = filteredOrders.filter((o) => o.paymentStatus === "verified");
-    const orderRevenue = paidOrders.reduce((s, o) => s + o.grandTotal, 0);
+    // An advance counts as soon as it is received, the rest when it is paid.
+    const orderRevenue = filteredOrders.reduce((s, o) => s + sumReceived(o), 0);
     const unpaidOrders = filteredOrders
       .filter((o) => !["verified", "refunded"].includes(o.paymentStatus))
-      .reduce((s, o) => s + o.grandTotal, 0);
+      .reduce((s, o) => s + o.grandTotal - advancePaid(o), 0);
     const ledgerIncome = moneyTxs
       .filter((t) => t.type === "income")
       .reduce((s, t) => s + t.amount, 0);
@@ -106,14 +107,10 @@ router.get("/finance", async (req: Request, res: Response) => {
 
     // Account balances (cash / bank / mobile_wallet)
     const accounts = { cash: 0, bank: 0, mobile_wallet: 0 };
-    for (const o of paidOrders) {
-      if (o.paymentMethod === "cod" || o.paymentMethod === "cash_at_restaurant") {
-        accounts.cash += o.grandTotal;
-      } else if (o.paymentMethod === "bank_transfer" || o.paymentMethod === "card") {
-        accounts.bank += o.grandTotal;
-      } else {
-        accounts.mobile_wallet += o.grandTotal;
-      }
+    for (const p of filteredOrders.flatMap(moneyReceived)) {
+      if (p.method === "cash") accounts.cash += p.amount;
+      else if (p.method === "bank_transfer" || p.method === "card") accounts.bank += p.amount;
+      else accounts.mobile_wallet += p.amount;
     }
     for (const t of moneyTxs) {
       const key = (t.account as keyof typeof accounts) in accounts ? (t.account as keyof typeof accounts) : "cash";

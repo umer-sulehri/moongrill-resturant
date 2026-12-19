@@ -27,10 +27,10 @@ import { nowInPakistan } from "../lib/bookings";
 import {
   CLOSED_STATUSES,
   changeOrderStatus,
-  moreToPay,
   nextDailyNumber,
   seatTableForOrder,
 } from "../lib/orderEffects";
+import { addPayment, advancePaid, moreToPay, sumReceived } from "../lib/payments";
 import {
   couponDiscount,
   money,
@@ -92,6 +92,7 @@ function forCustomer(order: ReturnType<typeof formatOrder>) {
     transactionRef: null,
     deliveryRiderId: null,
     extraCharges: order.extraCharges.map(({ id, name, amount }) => ({ id, name, amount })),
+    payments: order.payments.map(({ id, amount, method }) => ({ id, amount, method })),
   };
 }
 
@@ -378,6 +379,9 @@ router.post("/orders", async (req: Request, res: Response) => {
           discountAmount,
           deliveryFee,
           ...totals,
+          ...(channel === "pos" && d.advance
+            ? addPayment([], totals.grandTotal, d.advance, req.staff?.fullName ?? "Staff")
+            : {}),
         })
         .returning();
 
@@ -593,10 +597,31 @@ router.delete("/orders/:id/charges/:chargeId", (req: Request, res: Response) =>
     if (!charge) throw new HttpError(404, "This charge was already removed.");
     if (order.paymentStatus === "verified")
       throw new HttpError(409, "The guest has already paid this charge.");
-    return {
-      extraCharges: order.extraCharges.filter((c) => c !== charge),
-      grandTotal: money(order.grandTotal - charge.amount),
-    };
+    const grandTotal = money(order.grandTotal - charge.amount);
+    if (advancePaid(order) > grandTotal)
+      throw new HttpError(409, "The guest already paid more than that in advance. Remove the advance first.");
+    return { extraCharges: order.extraCharges.filter((c) => c !== charge), grandTotal };
+  }),
+);
+
+// ── Advance payment: part of the money before the order is finished ─────────
+router.post("/orders/:id/payments", (req: Request, res: Response) =>
+  editOpenOrder(req, res, (order) => {
+    if (order.paymentStatus === "verified") throw new HttpError(409, "This order is already paid.");
+    // The screen sends what it showed as left, so one payment pressed twice is not counted twice.
+    if (Number(req.body?.left) !== money(order.grandTotal - advancePaid(order)))
+      throw new HttpError(409, "This order changed. Check the amount that is left and try again.");
+    return addPayment(order.payments, order.grandTotal, req.body ?? {}, req.staff?.fullName ?? "Staff");
+  }),
+);
+
+router.delete("/orders/:id/payments/:paymentId", (req: Request, res: Response) =>
+  editOpenOrder(req, res, (order) => {
+    if (order.paymentStatus === "verified") throw new HttpError(409, "This order is already paid.");
+    const payment = order.payments.find((p) => p.id === Number(req.params.paymentId));
+    if (!payment) throw new HttpError(404, "This advance was already removed.");
+    req.log.info({ orderId: order.id, payment, by: req.staff?.fullName }, "Advance payment removed");
+    return { payments: order.payments.filter((p) => p !== payment) };
   }),
 );
 
@@ -918,7 +943,7 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
 
     // Sales means money received, the same rule as the Finance page.
     const paid = nonCancelled.filter((o) => o.paymentStatus === "verified");
-    const totalRevenue = paid.reduce((sum, o) => sum + o.grandTotal, 0);
+    const totalRevenue = nonCancelled.reduce((sum, o) => sum + sumReceived(o), 0);
     const totalOrders = filteredOrders.length;
     const activeOrdersCount = filteredOrders.filter((o) =>
       ["pending", "accepted", "preparing", "ready", "dispatched"].includes(
@@ -942,7 +967,7 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
 
     const averageOrderValue =
       paid.length > 0
-        ? Math.round(totalRevenue / paid.length)
+        ? Math.round(paid.reduce((sum, o) => sum + o.grandTotal, 0) / paid.length)
         : 0;
 
     // Revenue by branch
@@ -950,13 +975,12 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
       const bOrders = allOrders.filter(
         (o) =>
           o.branchId === b.id &&
-          o.status !== "cancelled" &&
-          o.paymentStatus === "verified",
+          sumReceived(o) > 0,
       );
       return {
         branchId: b.id,
         branchName: b.name,
-        revenue: bOrders.reduce((s, o) => s + o.grandTotal, 0),
+        revenue: bOrders.reduce((s, o) => s + sumReceived(o), 0),
         orderCount: bOrders.length,
       };
     });

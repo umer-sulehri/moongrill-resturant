@@ -1010,6 +1010,11 @@ export const ListOrdersResponseItem = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1041,6 +1046,8 @@ export const createOrderBodyCustomerNameMin = 1;
 
 export const createOrderBodyCustomerPhoneMin = 5;
 
+export const createOrderBodyAdvanceAmountMin = 1;
+
 export const createOrderBodyItemsItemQuantityMin = 1;
 
 export const createOrderBodyItemsMin = 1;
@@ -1061,6 +1068,10 @@ export const CreateOrderBody = zod.object({
   "tableNumber": zod.string().nullish(),
   "payLater": zod.boolean().optional().describe('Takeaway only. The guest pays when they collect the food.'),
   "deliveryRiderId": zod.int().nullish().describe('Delivery orders taken by staff only. The rider who will bring it.'),
+  "advance": zod.object({
+  "amount": zod.int().min(createOrderBodyAdvanceAmountMin),
+  "method": zod.enum(['cash', 'card', 'bank_transfer', 'qr_payment'])
+}).optional().describe('Staff only. Money the guest already paid for this order.'),
   "pickupTime": zod.string().nullish(),
   "customerNotes": zod.string().nullish(),
   "couponCode": zod.string().nullish(),
@@ -1113,6 +1124,11 @@ export const CreateOrderResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1181,6 +1197,11 @@ export const TrackOrderResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1249,6 +1270,11 @@ export const GetOrderResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1323,6 +1349,11 @@ export const UpdateOrderStatusResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1396,6 +1427,11 @@ export const VerifyOrderPaymentResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1978,6 +2014,11 @@ export const GetAdminDashboardResponse = zod.object({
   "name": zod.string(),
   "amount": zod.number()
 })).optional(),
+  "payments": zod.array(zod.object({
+  "id": zod.int(),
+  "amount": zod.number(),
+  "method": zod.string()
+})).optional().describe('Money received before the final payment.'),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),

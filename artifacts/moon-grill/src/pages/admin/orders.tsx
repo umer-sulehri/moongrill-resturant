@@ -17,7 +17,7 @@ import { Pill } from "@/components/pill";
 import { ItemCustomizer } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
-import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, ago, QUICK_EXTRA } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, advancePaid, leftToPay, payLabel, ago, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -445,6 +445,9 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                     {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
                     {o.deliveryFee > 0 && <div className="flex justify-between"><span>Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
                     <div className="flex justify-between font-semibold text-base pt-1 border-t"><span>Total</span><span>{pkr(o.grandTotal)}</span></div>
+                    {o.payments?.map((p) => <div key={p.id} className="flex justify-between text-emerald-800"><span>Advance, {payLabel(p.method)}</span><span>- {pkr(p.amount)}</span></div>)}
+                    {advancePaid(o) > 0 && o.paymentStatus !== "verified" && o.status !== "cancelled" && <div className="flex justify-between font-semibold text-amber-800"><span>Left to pay</span><span>{pkr(leftToPay(o))}</span></div>}
+                    {advancePaid(o) > 0 && o.status === "cancelled" && <p className="rounded-lg bg-amber-50 p-2 text-amber-950" data-testid="text-give-back">This order was cancelled after an advance. Give {pkr(advancePaid(o))} back to the guest.</p>}
                   </div>
                 </div>
                 <div className="rounded-xl border bg-card p-4 space-y-3 no-print">
@@ -525,7 +528,7 @@ export default function AdminOrders() {
                 </td>
                 <td><Pill value={o.status} /></td>
                 <td><Pill value={o.paymentStatus} /><p className="text-[10px] text-muted-foreground mt-0.5">{METHOD_LABEL[o.paymentMethod]}</p></td>
-                <td className="text-right pr-4 tabular-nums font-medium">{pkr(o.grandTotal)}</td>
+                <td className="text-right pr-4 tabular-nums font-medium">{pkr(o.grandTotal)}{advancePaid(o) > 0 && o.paymentStatus !== "verified" && <p className="text-[11px] font-normal text-emerald-800">{pkr(advancePaid(o))} advance</p>}</td>
               </tr>
             ))}
           </tbody>

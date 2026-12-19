@@ -12,6 +12,7 @@ import {
 import { HttpError } from "../lib/httpError";
 import { dateInPakistan, nowInPakistan } from "../lib/bookings";
 import { changeOrderStatus } from "../lib/orderEffects";
+import { leftToPay } from "../lib/payments";
 import { rupees } from "../lib/pricing";
 
 const router: IRouter = Router();
@@ -125,7 +126,7 @@ router.get("/delivery", async (req: Request, res: Response) => {
       activeRiders: riders.filter((r) => r.isActive && r.status !== "off_duty").length,
       codOutstanding: allOrders
         .filter(riderOwes)
-        .reduce((s, o) => s + Number(o.grandTotal || 0), 0),
+        .reduce((s, o) => s + leftToPay(o), 0),
       totalFeesCollected: allOrders
         .filter((o) => o.status !== "cancelled" && o.paymentStatus === "verified")
         .reduce((s, o) => s + Number(o.deliveryFee || 0), 0),
@@ -292,7 +293,7 @@ router.post("/delivery/handovers", async (req: Request, res: Response) => {
         throw new HttpError(409, "These orders changed. Refresh the page and check again.");
 
       // The server adds up the orders itself, so a short amount cannot be hidden.
-      const expectedAmount = orders.reduce((sum, o) => sum + o.grandTotal, 0);
+      const expectedAmount = orders.reduce((sum, o) => sum + leftToPay(o), 0);
       const variance = handedOverAmount - expectedAmount;
       const notes = String(b.notes || "").trim();
       if (variance !== 0 && !notes)

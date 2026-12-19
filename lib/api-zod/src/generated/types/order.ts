@@ -10,6 +10,7 @@ import type { OrderExtraChargesItem } from './orderExtraChargesItem';
 import type { OrderItemSnapshot } from './orderItemSnapshot';
 import type { OrderOrderType } from './orderOrderType';
 import type { OrderPaymentMethod } from './orderPaymentMethod';
+import type { OrderPaymentsItem } from './orderPaymentsItem';
 import type { OrderPaymentStatus } from './orderPaymentStatus';
 import type { OrderStatus } from './orderStatus';
 
@@ -63,6 +64,8 @@ export interface Order {
   /** @nullable */
   deliveryRiderName?: string | null;
   extraCharges?: OrderExtraChargesItem[];
+  /** Money received before the final payment. */
+  payments?: OrderPaymentsItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];
   createdAt: string;

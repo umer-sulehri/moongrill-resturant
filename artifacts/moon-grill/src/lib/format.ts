@@ -37,6 +37,15 @@ export const METHOD_LABEL: Record<string, string> = {
   card: "Card",
 };
 
+/** How a guest can pay at the till. */
+export const PAY = [["cash", "Cash"], ["card", "Card"], ["bank_transfer", "Bank"], ["qr_payment", "QR"]] as const;
+export const payLabel = (method: string) => PAY.find(([id]) => id === method)?.[1] ?? method;
+
+type Payable = { grandTotal: number; paymentStatus: string; payments?: Array<{ amount: number }> };
+/** Money already received before the final payment. */
+export const advancePaid = (o: Pick<Payable, "payments">) => (o.payments ?? []).reduce((n, p) => n + p.amount, 0);
+export const leftToPay = (o: Payable) => (o.paymentStatus === "verified" ? 0 : o.grandTotal - advancePaid(o));
+
 export const TYPE_LABEL: Record<string, string> = {
   delivery: "Delivery",
   pickup: "Takeaway",

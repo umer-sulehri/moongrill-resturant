@@ -1,4 +1,5 @@
 import type { Order } from "@workspace/api-client-react";
+import { leftToPay } from "@/lib/format";
 
 /** 0300 1234567 and +92 300 1234567 are the same guest. Made-up numbers belong to nobody. */
 const phoneKey = (phone: string) => {
@@ -33,7 +34,7 @@ export function returningGuest(phone: string, orders: Order[], exceptId?: number
   return {
     name: before.find((o) => o.customerName !== "Walk-in Guest")?.customerName ?? "Guest",
     visits: before.length,
-    spent: before.reduce((sum, o) => sum + (o.paymentStatus === "verified" ? o.grandTotal : 0), 0),
+    spent: before.reduce((sum, o) => sum + o.grandTotal - leftToPay(o), 0),
     last: before[0],
     usual: [...count.values()].sort((a, b) => b.n - a.n).slice(0, 3),
     lastDelivery: before.find((o) => o.deliveryAddress),

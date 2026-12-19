@@ -2,6 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, desc, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import { HttpError } from "../lib/httpError";
+import { ORDER_METHOD, advancePaid, leftToPay } from "../lib/payments";
 import { rupees, sumCharges } from "../lib/pricing";
 import {
   db,
@@ -12,9 +13,6 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
-
-/** How the till names a payment, and how the order stores it. */
-const ORDER_METHOD: Record<string, string> = { cash: "cash_at_restaurant" };
 
 const CreateBillSchema = z.object({
   orderId: z.number().int(),
@@ -90,6 +88,7 @@ router.get("/billing", async (req: Request, res: Response) => {
           taxAmount: o.taxAmount,
           serviceCharge: o.serviceChargeAmount,
           totalAmount: o.grandTotal,
+          advanceAmount: advancePaid(o),
           status: o.status,
           paymentStatus: o.paymentStatus,
           paymentMethod: o.paymentMethod,
@@ -177,9 +176,14 @@ router.post("/billing", async (req: Request, res: Response) => {
         taxable + taxAmount + serviceCharge + deliveryFee + sumCharges(order.extraCharges),
       );
       const paid = d.paymentStatus === "paid";
-      const amountPaid = d.amountPaid ?? (paid ? grandTotal : 0);
-      if (paid && amountPaid < grandTotal)
-        throw new HttpError(400, `The bill is ${rupees(grandTotal)}, but only ${rupees(amountPaid)} was entered.`);
+      // An advance was received before, so only the rest is paid now.
+      const advanceAmount = advancePaid(order);
+      const due = grandTotal - advanceAmount;
+      if (due < 0)
+        throw new HttpError(400, `The guest already paid ${rupees(advanceAmount)} in advance, more than this bill.`);
+      const amountPaid = d.amountPaid ?? (paid ? due : 0);
+      if (paid && amountPaid < due)
+        throw new HttpError(400, `${advanceAmount ? "There is still" : "The bill is"} ${rupees(due)}${advanceAmount ? " to pay" : ""}, but only ${rupees(amountPaid)} was entered.`);
 
       const values = {
         orderId: order.id,
@@ -204,11 +208,12 @@ router.post("/billing", async (req: Request, res: Response) => {
         deliveryFee,
         extraCharges: order.extraCharges.map(({ name, amount }) => ({ name, amount })),
         dailyNumber: order.dailyNumber,
+        advanceAmount,
         grandTotal,
         paymentMethod: d.paymentMethod,
         paymentStatus: d.paymentStatus,
         amountPaid,
-        changeDue: paid ? amountPaid - grandTotal : 0,
+        changeDue: paid ? amountPaid - due : 0,
         notes: d.notes ?? null,
         generatedBy: req.staff?.fullName ?? "Cashier",
       };
@@ -287,16 +292,18 @@ router.patch("/billing/:id/pay", async (req: Request, res: Response) => {
       if (order && order.grandTotal !== bill.grandTotal)
         throw new HttpError(409, "Something was added after this bill. Make the bill again first.");
 
-      const amountPaid = Number(req.body?.amountPaid ?? bill.grandTotal);
-      if (!(amountPaid >= bill.grandTotal))
-        throw new HttpError(400, `The bill is ${rupees(bill.grandTotal)}. Enter the full amount.`);
+      const due = order ? leftToPay(order) : bill.grandTotal;
+      const amountPaid = Number(req.body?.amountPaid ?? due);
+      if (!(amountPaid >= due))
+        throw new HttpError(400, `There is ${rupees(due)} to pay. Enter the full amount.`);
       const paymentMethod = String(req.body?.paymentMethod || bill.paymentMethod);
       const [row] = await tx
         .update(orderBillsTable)
         .set({
           paymentStatus: "paid",
           amountPaid,
-          changeDue: amountPaid - bill.grandTotal,
+          advanceAmount: bill.grandTotal - due,
+          changeDue: amountPaid - due,
           paymentMethod,
         })
         .where(eq(orderBillsTable.id, id))

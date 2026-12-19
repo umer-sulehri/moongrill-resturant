@@ -410,6 +410,56 @@ test("staff choose the rider while taking a delivery", async () => {
   assert.equal((await api("PATCH", `/delivery/orders/${o.id}`, { deliveryStatus: "out_for_delivery" }, "cashier1")).status, 200);
 });
 
+test("an advance on a delivery: the rider brings only the rest, and finance counts each part once", async () => {
+  const money = async () => (await api("GET", "/finance", undefined, "money1")).body;
+  const [zone] = (await api("GET", "/branches")).body[0].deliveryZones;
+  const rider = (await api("POST", "/delivery/riders", { name: "Rider Two", phone: "0300" }, "cashier1")).body;
+  const delivery = { orderType: "delivery", paymentMethod: "cod", deliveryAddress: "Street 1", deliveryZone: zone.name, deliveryRiderId: rider.id };
+  const before = await money();
+  const o = await posOrder({ ...delivery, advance: { amount: 100, method: "bank_transfer" } });
+  const total = o.grandTotal;
+  assert.deepEqual([o.paymentStatus, o.paymentMethod, o.payments.length, o.payments[0].amount], ["unpaid", "cod", 1, 100]);
+  let now = await money();
+  assert.equal(now.accounts.bank, before.accounts.bank + 100);
+  assert.equal(now.pnl.orderRevenue, before.pnl.orderRevenue + 100);
+  assert.equal(now.pnl.unpaidOrders, before.pnl.unpaidOrders + total - 100);
+
+  const pay = (amount, left, method = "qr_payment", as = "cashier1") => api("POST", `/orders/${o.id}/payments`, { amount, method, left }, as);
+  assert.equal((await pay(50, total - 100, "qr_payment", "chef1")).status, 403);
+  for (const bad of [0, -5, 1.5, total]) assert.equal((await pay(bad, total - 100)).status, 400, String(bad));
+  assert.equal((await pay(50, total - 100, "gold")).status, 400);
+  const twice = await Promise.all([pay(50, total - 100), pay(50, total - 100)]);
+  assert.deepEqual(twice.map((r) => r.status).sort(), [200, 409], "pressed twice, counted once");
+  // A wrong one can be removed.
+  const extra = (await pay(20, total - 150, "card")).body.payments.find((p) => p.amount === 20);
+  assert.equal((await api("DELETE", `/orders/${o.id}/payments/${extra.id}`, undefined, "cashier1")).status, 200);
+
+  const step = (body) => api("PATCH", `/delivery/orders/${o.id}`, body, "cashier1").then((r) => r.status);
+  assert.equal(await step({ deliveryStatus: "out_for_delivery" }), 200);
+  assert.equal(await step({ deliveryStatus: "delivered", codCollected: true }), 200);
+  const given = await api("POST", "/delivery/handovers", { riderId: rider.id, orderIds: [o.id], handedOverAmount: total - 150 }, "cashier1");
+  assert.equal(given.status, 201, JSON.stringify(given.body));
+  assert.equal(given.body.variance, 0);
+  now = await money();
+  assert.equal(now.pnl.orderRevenue, before.pnl.orderRevenue + total);
+  assert.equal(now.pnl.unpaidOrders, before.pnl.unpaidOrders);
+  assert.deepEqual(now.accounts, { cash: before.accounts.cash + total - 150, bank: before.accounts.bank + 100, mobile_wallet: before.accounts.mobile_wallet + 50 });
+
+  // The whole amount in advance: simply paid, and the rider brings nothing.
+  const full = await posOrder({ ...delivery, advance: { amount: total, method: "card" } });
+  assert.deepEqual([full.paymentStatus, full.paymentMethod, full.payments.length], ["verified", "card", 0]);
+  assert.equal((await api("POST", "/orders", order({ ...delivery, channel: "pos", advance: { amount: total + 1, method: "cash" } }), "cashier1")).status, 400);
+  // More dishes later: what was paid stays, and only the rest is collected.
+  const more = (await api("POST", `/orders/${full.id}/charges`, { name: "Cake", amount: 300 }, "cashier1")).body;
+  assert.deepEqual([more.paymentStatus, more.paymentMethod, more.payments[0].amount, more.payments[0].method], ["unpaid", "cod", total, "card"]);
+  assert.equal((await api("POST", "/billing", { orderId: full.id, amountPaid: 299 }, "cashier1")).status, 400);
+  const bill = (await api("POST", "/billing", { orderId: full.id, amountPaid: 500 }, "cashier1")).body;
+  assert.deepEqual([bill.grandTotal, bill.advanceAmount, bill.changeDue], [total + 300, total, 200]);
+  // A guest on the website cannot say they already paid.
+  const web = (await api("POST", "/orders", order({ ...delivery, advance: { amount: 100, method: "cash" }, items: [{ menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 5 }] }))).body;
+  assert.deepEqual(await q("select payments, payment_status from orders where id = $1", [web.id]), [{ payments: [], payment_status: "unpaid" }]);
+});
+
 test("takeaway can be paid when it is collected", async () => {
   const o = await posOrder({ orderType: "pickup", payLater: true });
   assert.equal(o.paymentStatus, "unpaid");

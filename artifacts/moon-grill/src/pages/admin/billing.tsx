@@ -38,7 +38,7 @@ export default function BillingPage() {
       serviceCharge: String(o.serviceCharge || 0),
       paymentMethod: ["card", "bank_transfer", "qr_payment"].includes(o.paymentMethod) ? o.paymentMethod : "cash",
       paymentStatus: "paid",
-      amountPaid: String(o.totalAmount || o.subtotal),
+      amountPaid: String((o.totalAmount || o.subtotal) - (o.advanceAmount ?? 0)),
       notes: "",
     });
     setBillOrder(o);
@@ -52,7 +52,9 @@ export default function BillingPage() {
   const previewExtra = (billOrder?.extraCharges ?? []).reduce((n, c) => n + c.amount, 0);
   const previewDelivery = billOrder?.deliveryFee ?? 0;
   const previewGrandTotal = Math.max(0, Math.round(previewTaxable + previewTax + previewService + previewDelivery + previewExtra));
-  const previewChange = Math.max(0, (Number(form.amountPaid) || 0) - previewGrandTotal);
+  const previewAdvance = billOrder?.advanceAmount ?? 0;
+  const previewDue = Math.max(0, previewGrandTotal - previewAdvance);
+  const previewChange = Math.max(0, (Number(form.amountPaid) || 0) - previewDue);
 
   const generateBill = useMutation({
     mutationFn: () =>
@@ -63,7 +65,7 @@ export default function BillingPage() {
         serviceCharge: previewService,
         paymentMethod: form.paymentMethod,
         paymentStatus: form.paymentStatus,
-        amountPaid: form.paymentStatus === "paid" ? Number(form.amountPaid) || previewGrandTotal : 0,
+        amountPaid: form.paymentStatus === "paid" ? Number(form.amountPaid) || previewDue : 0,
         notes: form.notes || null,
       }),
     onSuccess: (created) => {
@@ -76,7 +78,7 @@ export default function BillingPage() {
   });
 
   const settleBill = useMutation({
-    mutationFn: (b: OrderBillRecord) => erpApi.payBill(b.id, { amountPaid: b.grandTotal, paymentMethod: b.paymentMethod }),
+    mutationFn: (b: OrderBillRecord) => erpApi.payBill(b.id, { paymentMethod: b.paymentMethod }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp", "billing"] });
       toast({ title: "Bill paid" });
@@ -322,6 +324,8 @@ export default function BillingPage() {
                 <span>Grand Total</span>
                 <span>{rs(previewGrandTotal)}</span>
               </div>
+              {previewAdvance > 0 && <div className="flex justify-between text-emerald-700"><span>Advance paid</span><span>-{rs(previewAdvance)}</span></div>}
+              {previewAdvance > 0 && <div className="flex justify-between font-bold"><span>Left to pay</span><span>{rs(previewDue)}</span></div>}
               {form.paymentStatus === "paid" && previewChange > 0 && (
                 <div className="flex justify-between text-emerald-700 font-semibold">
                   <span>Change Due</span>

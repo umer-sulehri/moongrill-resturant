@@ -538,6 +538,12 @@ export type OrderExtraChargesItem = {
   amount: number;
 };
 
+export type OrderPaymentsItem = {
+  id: number;
+  amount: number;
+  method: string;
+};
+
 export interface Order {
   id: number;
   orderNumber: string;
@@ -588,6 +594,8 @@ export interface Order {
   /** @nullable */
   deliveryRiderName?: string | null;
   extraCharges?: OrderExtraChargesItem[];
+  /** Money received before the final payment. */
+  payments?: OrderPaymentsItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];
   createdAt: string;
@@ -632,6 +640,25 @@ export const OrderCreateInputPaymentMethod = {
   qr_payment: 'qr_payment',
 } as const;
 
+export type OrderCreateInputAdvanceMethod = typeof OrderCreateInputAdvanceMethod[keyof typeof OrderCreateInputAdvanceMethod];
+
+
+export const OrderCreateInputAdvanceMethod = {
+  cash: 'cash',
+  card: 'card',
+  bank_transfer: 'bank_transfer',
+  qr_payment: 'qr_payment',
+} as const;
+
+/**
+ * Staff only. Money the guest already paid for this order.
+ */
+export type OrderCreateInputAdvance = {
+  /** @minimum 1 */
+  amount: number;
+  method: OrderCreateInputAdvanceMethod;
+};
+
 export interface OrderCreateInput {
   /** @nullable */
   idempotencyKey?: string | null;
@@ -658,6 +685,8 @@ export interface OrderCreateInput {
      * @nullable
      */
   deliveryRiderId?: number | null;
+  /** Staff only. Money the guest already paid for this order. */
+  advance?: OrderCreateInputAdvance;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */

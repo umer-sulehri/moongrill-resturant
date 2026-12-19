@@ -10,7 +10,6 @@ import {
 } from "@workspace/db";
 import { nowInPakistan } from "./bookings";
 import { HttpError } from "./httpError";
-import { rupees } from "./pricing";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Order = typeof ordersTable.$inferSelect;
@@ -41,15 +40,6 @@ export async function nextDailyNumber(tx: Tx, branchId: number, orderType: strin
     );
   return row.last + 1;
 }
-
-/** When something is added to an order that was already paid, staff must collect the rest. */
-export const moreToPay = (order: Order, grandTotal: number) =>
-  order.paymentStatus === "verified" && grandTotal > order.grandTotal
-    ? {
-        paymentStatus: "unpaid",
-        paymentVerificationNote: `${rupees(order.grandTotal)} was already paid. Collect ${rupees(grandTotal - order.grandTotal)} more.`,
-      }
-    : {};
 
 /** Orders still running on a table. */
 export const openOrdersOnTable = (tx: Tx, branchId: number, table: string) =>

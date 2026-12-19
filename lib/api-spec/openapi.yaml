@@ -2017,6 +2017,19 @@ components:
                 type: string
               amount:
                 type: number
+        payments:
+          type: array
+          description: Money received before the final payment.
+          items:
+            type: object
+            required: [id, amount, method]
+            properties:
+              id:
+                type: integer
+              amount:
+                type: number
+              method:
+                type: string
         grandTotal:
           type: number
         items:
@@ -2089,6 +2102,17 @@ components:
         deliveryRiderId:
           type: ["integer", "null"]
           description: Delivery orders taken by staff only. The rider who will bring it.
+        advance:
+          description: Staff only. Money the guest already paid for this order.
+          type: object
+          required: [amount, method]
+          properties:
+            amount:
+              type: integer
+              minimum: 1
+            method:
+              type: string
+              enum: [cash, card, bank_transfer, qr_payment]
         pickupTime:
           type: ["string", "null"]
         customerNotes:

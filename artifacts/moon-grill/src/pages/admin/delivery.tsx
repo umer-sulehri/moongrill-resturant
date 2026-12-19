@@ -12,7 +12,7 @@ import { Link } from "wouter";
 import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
 import { opsApi, type DeliveryRider } from "@/lib/ops-api";
-import { pkr, errMsg, label, orderLabel } from "@/lib/format";
+import { pkr, errMsg, label, orderLabel, advancePaid } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -96,7 +96,7 @@ export default function DeliveryPage() {
     );
     return {
       orderIds: matching.map((o) => o.id),
-      expected: matching.reduce((s, o) => s + Number(o.grandTotal || 0), 0),
+      expected: matching.reduce((s, o) => s + Number(o.grandTotal || 0) - advancePaid(o), 0),
     };
   }, [orders, handoverRiderId]);
 
@@ -233,7 +233,7 @@ export default function DeliveryPage() {
                           </Button>
                         </>
                       )}
-                      <span className="font-mono font-bold text-sm ml-2">{pkr(o.grandTotal)}</span>
+                      <span className="ml-2 text-right font-mono font-bold text-sm">{pkr(o.grandTotal)}{o.paymentMethod === "cod" && advancePaid(o) > 0 && <span className="block font-sans text-xs font-normal">Rider collects {pkr(o.grandTotal - advancePaid(o))}</span>}</span>
                     </div>
                   </div>
                 );

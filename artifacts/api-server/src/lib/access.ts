@@ -71,8 +71,9 @@ const RULES: Rule[] = [
 
   // Orders, kitchen, billing
   ["GET", /^\/orders(\/\d+)?$/, ["orders.view", "pos.use"]],
-  ["POST", /^\/orders\/\d+\/(items|charges)$/, ["orders.manage", "pos.use"]],
+  ["POST", /^\/orders\/\d+\/(items|charges|payments)$/, ["orders.manage", "pos.use"]],
   ["DELETE", /^\/orders\/\d+\/charges\/\d+$/, ["orders.manage", "pos.use"]],
+  ["DELETE", /^\/orders\/\d+\/payments\/\d+$/, ["orders.verify_payment"]],
   ["PATCH", /^\/orders\/\d+\/guest$/, ["orders.manage", "pos.use"]],
   ["PATCH", /^\/orders\/\d+\/status$/, ["orders.manage", "kitchen.view"]],
   ["PATCH", /^\/orders\/\d+\/payment$/, ["orders.verify_payment"]],

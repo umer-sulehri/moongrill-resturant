@@ -190,6 +190,15 @@ export interface ExtraCharge {
   by: string;
 }
 
+/** Money received before the final payment, such as an advance for a delivery. */
+export interface OrderPayment {
+  id: number;
+  amount: number;
+  method: string; // cash | card | bank_transfer | qr_payment
+  by: string;
+  at: string;
+}
+
 export const ordersTable = pgTable("orders", {
   id: serial("id").primaryKey(),
   orderNumber: text("order_number").notNull().unique(),
@@ -237,6 +246,7 @@ export const ordersTable = pgTable("orders", {
   deliveryFee: doublePrecision("delivery_fee").notNull().default(0),
   /** Anything else the guest pays for, added by staff. */
   extraCharges: jsonb("extra_charges").$type<ExtraCharge[]>().notNull().default([]),
+  payments: jsonb("payments").$type<OrderPayment[]>().notNull().default([]),
   grandTotal: doublePrecision("grand_total").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

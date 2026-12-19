@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Check, Search, Clock, ChefHat, Package, Truck, CircleCheck, Receipt } from "lucide-react";
 import { SiteLayout, PageHead } from "@/components/site-layout";
 import { Pill } from "@/components/pill";
-import { pkr, METHOD_LABEL, TYPE_LABEL } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, advancePaid, leftToPay } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { recentOrders } from "@/lib/recent-orders";
 
@@ -101,6 +101,8 @@ export default function Track() {
                 {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
                 {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
                 <div className="flex justify-between font-display text-xl pt-2 border-t"><span>Total</span><span className="text-primary">{pkr(o.grandTotal)}</span></div>
+                {advancePaid(o) > 0 && <div className="flex justify-between text-emerald-700"><span>Advance paid</span><span>{pkr(advancePaid(o))}</span></div>}
+                {advancePaid(o) > 0 && o.paymentStatus !== "verified" && <div className="flex justify-between font-medium"><span>Left to pay</span><span>{pkr(leftToPay(o))}</span></div>}
                 <div className="pt-3 border-t mt-3"><p className="text-muted-foreground">Payment</p><p className="font-medium">{METHOD_LABEL[o.paymentMethod]}</p>{o.paymentVerificationNote && <p className="text-xs text-muted-foreground mt-1">{o.paymentVerificationNote}</p>}</div>
                 {o.deliveryAddress && <div className="pt-2"><p className="text-muted-foreground">Deliver to</p><p>{o.deliveryAddress}{o.deliveryZone ? ` (${o.deliveryZone})` : ""}</p></div>}
                 {o.tableNumber && <div className="pt-2"><p className="text-muted-foreground">Table</p><p>{o.tableNumber}</p></div>}

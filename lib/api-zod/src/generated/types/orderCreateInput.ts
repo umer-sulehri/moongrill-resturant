@@ -5,6 +5,7 @@
  * Moon Grill Restaurant Management System API
  * OpenAPI spec version: 0.1.0
  */
+import type { OrderCreateInputAdvance } from './orderCreateInputAdvance';
 import type { OrderCreateInputChannel } from './orderCreateInputChannel';
 import type { OrderCreateInputOrderType } from './orderCreateInputOrderType';
 import type { OrderCreateInputPaymentMethod } from './orderCreateInputPaymentMethod';
@@ -36,6 +37,8 @@ export interface OrderCreateInput {
      * @nullable
      */
   deliveryRiderId?: number | null;
+  /** Staff only. Money the guest already paid for this order. */
+  advance?: OrderCreateInputAdvance;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */
