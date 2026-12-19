@@ -423,21 +423,21 @@ Source: M§15, §39.6; W§7.9
 | ID | Requirement | Status | Evidence | Finding |
 |---|---|---|---|---|
 | P01 | Main Store and 8 centers, stores configurable | COMPLETE | Tested | Seeded; more can be added |
-| P02 | Raw material categories | PARTIAL | Code | Create and list; stored on items as text |
+| P02 | Raw material categories | COMPLETE | Tested | Picture, add, rename, remove when empty |
 | P03 | Raw materials | PARTIAL | Code | No purchase unit, maximum, barcode or price history |
 | P04 | Units and conversions | NOT IMPLEMENTED | Code | Unit is free text |
-| P05 | Stock movement ledger | PARTIAL | Tested | Written for most flows; no running balance or per-store ledger |
-| P06 | Stock never changes without a movement | BUGGY | Tested | Item edit set stock to 777 with no entry |
-| P07 | Ledger cannot be deleted | BUGGY | Tested | Deleting an item removed its 16 movements |
-| P08 | Prevents issuing more than available | BUGGY | Tested | Issued 1,140 with 140 in stock; center received 1,140 |
+| P05 | Stock movement ledger | COMPLETE | Tested | Every place has its own ledger with the balance after each line |
+| P06 | Stock never changes without a movement | COMPLETE | Tested | Edits and counts write a ledger row |
+| P07 | Ledger cannot be deleted | COMPLETE | Tested | Items are hidden, the ledger stays |
+| P08 | Prevents issuing more than available | COMPLETE | Tested | Refused, also when two people press together |
 | P09 | Stock issue from Main Store to a center | COMPLETE | Tested | 62 to 60, center shows 2 |
 | P10 | Transfers: request, approve, dispatch, in transit, receive | NOT IMPLEMENTED | Code |  |
-| P11 | Returns to store and center-to-center transfer | NOT IMPLEMENTED | Code |  |
-| P12 | Department consumption | NOT IMPLEMENTED | Code |  |
-| P13 | Department closing and variance | NOT IMPLEMENTED | Absent |  |
+| P11 | Returns to store and center-to-center transfer | PARTIAL | Tested | Return to store works; no direct center-to-center move |
+| P12 | Department consumption | COMPLETE | Tested | Counted use and recipe use per center, per period |
+| P13 | Department closing and variance | PARTIAL | Tested | Counting a center saves what was used; no closing report |
 | P14 | Wastage and damage reduce stock | COMPLETE | Tested |  |
-| P15 | Wastage details | PARTIAL | Code | Reason and cost; no approval, photo or store |
-| P16 | Stock count sessions | NOT IMPLEMENTED | Code |  |
+| P15 | Wastage details | PARTIAL | Tested | Reason, cost and place; no approval or photo |
+| P16 | Stock count sessions | PARTIAL | Tested | Count any store or center; no saved count sessions |
 | P17 | Low stock and expiry alerts | PARTIAL | Code | One expiry per item |
 | P18 | Batches and lots | NOT IMPLEMENTED | Absent |  |
 | P19 | Barcode | NOT IMPLEMENTED | Absent |  |
@@ -452,10 +452,10 @@ Source: M§16; W§7.10
 |---|---|---|---|---|
 | Q01 | Recipe builder | PARTIAL | Code | Ingredients, yield, instructions; no versions or sub-recipes |
 | Q02 | Food cost and margin | PARTIAL | Code | Uses current cost; no packaging |
-| Q03 | Sale deducts ingredients | PARTIAL | Tested | Deducts at order creation; errors are hidden |
+| Q03 | Sale deducts ingredients | COMPLETE | Tested | Taken from the center that cooks the dish, then the main store |
 | Q04 | Variant and modifier quantities | NOT IMPLEMENTED | Code |  |
 | Q05 | Choose the deduction point | NOT IMPLEMENTED | Code |  |
-| Q06 | Cancel compensation rules | NOT IMPLEMENTED | Tested | Nothing returned or recorded as waste |
+| Q06 | Cancel compensation rules | COMPLETE | Tested | Returned when cancelled before cooking |
 | Q07 | No duplicate deduction | PARTIAL | Code | Safe only when the order itself is not duplicated |
 | Q08 | Actual versus recipe consumption | NOT IMPLEMENTED | Absent |  |
 | Q09 | Recipe cost snapshot on sale | NOT IMPLEMENTED | Code |  |
@@ -472,13 +472,13 @@ Source: M§17, §39.6.6; W§7.11
 | R04 | Purchase order | PARTIAL | Code | Items stored as JSON; collector name and receiving store as text |
 | R05 | Creating a PO does not change stock | COMPLETE | Tested |  |
 | R06 | PO approval | NOT IMPLEMENTED | Code |  |
-| R07 | GRN with accepted, rejected, damaged, short | NOT IMPLEMENTED | Code |  |
+| R07 | GRN with accepted, rejected, damaged, short | PARTIAL | Tested | Asked and really came, with price and expiry; no rejected or damaged lines |
 | R08 | Partial receipt | NOT IMPLEMENTED | Code |  |
-| R09 | Receiving posts stock once | BUGGY | Tested | 4 parallel receipts of 10: 4 ledger rows, stock +20, not +10 |
-| R10 | Receiving goes to the chosen store | BUGGY | Code | Store is ignored |
+| R09 | Receiving posts stock once | COMPLETE | Tested | 4 presses at once: received once |
+| R10 | Receiving goes to the chosen store | COMPLETE | Tested | Goods go to the chosen store |
 | R11 | Batch and expiry on receipt | NOT IMPLEMENTED | Code |  |
 | R12 | Invoice | PARTIAL | Code | Number only |
-| R13 | Vendor payments and balance | PARTIAL | Code | Payments recorded; no ledger |
+| R13 | Vendor payments and balance | COMPLETE | Tested | Oldest goods are paid first; never more than owed |
 | R14 | Returns and credit notes | NOT IMPLEMENTED | Code |  |
 | R15 | Purchase reports | PARTIAL | Code | Today and pending filters |
 | R16 | Print or export PO | NOT IMPLEMENTED | Code |  |
