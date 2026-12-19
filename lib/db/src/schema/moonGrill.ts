@@ -28,6 +28,7 @@ export interface BranchPaymentConfigData {
   qrCodeLabel: string | null;
   qrCodeValue: string | null;
   qrInstructions: string | null;
+  qrImageUrl?: string | null;
 }
 
 export interface OrderAddonSnapshotData {

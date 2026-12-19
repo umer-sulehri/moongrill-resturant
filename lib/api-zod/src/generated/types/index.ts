@@ -45,6 +45,7 @@ export * from './listTablesParams';
 export * from './menuCategory';
 export * from './menuItemInput';
 export * from './menuItemUpdate';
+export * from './menuSubcategory';
 export * from './menuVariant';
 export * from './menuVariantInput';
 export * from './newsletterInput';

@@ -1,18 +1,13 @@
+import { randomInt } from "node:crypto";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, desc, inArray, and } from "drizzle-orm";
 import {
   db,
   branchesTable,
-  menuItemsTable,
-  menuVariantsTable,
-  addonGroupsTable,
-  addonOptionsTable,
-  branchMenuItemsTable,
   promotionsTable,
   ordersTable,
   orderItemsTable,
   reservationsTable,
-  type OrderAddonSnapshotData,
 } from "@workspace/db";
 import {
   CreateOrderBody,
@@ -25,6 +20,16 @@ import {
 } from "@workspace/api-zod";
 import { ensureSeeded } from "../lib/seed";
 import { deductRecipeStockForOrder } from "./inventory";
+import { can } from "../lib/session";
+import { HttpError } from "../lib/httpError";
+import {
+  couponDiscount,
+  money,
+  orderTotals,
+  priceLines,
+  rupees,
+  type RequestedLine,
+} from "../lib/pricing";
 
 const router: IRouter = Router();
 
@@ -46,8 +51,37 @@ function formatOrder(
       lineTotal: it.lineTotal,
       specialInstructions: it.specialInstructions,
       kitchenStation: it.kitchenStation,
+      kitchenStatus: it.kitchenStatus,
       addons: it.addons ?? [],
     })),
+  };
+}
+
+/** Letters and digits that are hard to mix up, long enough that order numbers cannot be guessed. */
+function newOrderNumber() {
+  const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+  const code = Array.from(
+    { length: 6 },
+    () => alphabet[randomInt(alphabet.length)],
+  ).join("");
+  return `MG-${new Date().toISOString().slice(2, 7).replace("-", "")}-${code}`;
+}
+
+/** What a customer may see about an order: no phone, address, receipt or staff notes. */
+function forCustomer(order: ReturnType<typeof formatOrder>) {
+  return {
+    ...order,
+    idempotencyKey: null,
+    customerName: order.customerName.split(" ")[0],
+    customerPhone: "",
+    customerEmail: null,
+    deliveryAddress: null,
+    customerNotes: null,
+    internalNotes: null,
+    assignedStaff: null,
+    receiptUrl: null,
+    transactionRef: null,
+    deliveryRiderId: null,
   };
 }
 
@@ -72,13 +106,26 @@ async function hydrateOrders(orders: Array<typeof ordersTable.$inferSelect>) {
 router.get("/orders", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
-    const paymentStatus = typeof req.query.paymentStatus === "string" ? req.query.paymentStatus : undefined;
-    const orderType = typeof req.query.orderType === "string" ? req.query.orderType : undefined;
-    const search = typeof req.query.search === "string" ? req.query.search.trim().toLowerCase() : "";
+    const branchId = req.query.branchId
+      ? Number(req.query.branchId)
+      : undefined;
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
+    const paymentStatus =
+      typeof req.query.paymentStatus === "string"
+        ? req.query.paymentStatus
+        : undefined;
+    const orderType =
+      typeof req.query.orderType === "string" ? req.query.orderType : undefined;
+    const search =
+      typeof req.query.search === "string"
+        ? req.query.search.trim().toLowerCase()
+        : "";
 
-    let orders = await db.select().from(ordersTable).orderBy(desc(ordersTable.createdAt));
+    let orders = await db
+      .select()
+      .from(ordersTable)
+      .orderBy(desc(ordersTable.createdAt));
 
     if (branchId && !Number.isNaN(branchId)) {
       orders = orders.filter((o) => o.branchId === branchId);
@@ -115,7 +162,11 @@ router.post("/orders", async (req: Request, res: Response) => {
     await ensureSeeded();
     const parsed = CreateOrderBody.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid order request" });
+      res
+        .status(400)
+        .json({
+          error: parsed.error.issues[0]?.message ?? "Invalid order request",
+        });
       return;
     }
     const d = parsed.data;
@@ -128,7 +179,7 @@ router.post("/orders", async (req: Request, res: Response) => {
         .where(eq(ordersTable.idempotencyKey, d.idempotencyKey));
       if (existing) {
         const [hydrated] = await hydrateOrders([existing]);
-        res.status(201).json(hydrated);
+        res.status(201).json(forCustomer(hydrated));
         return;
       }
     }
@@ -153,174 +204,83 @@ router.post("/orders", async (req: Request, res: Response) => {
     }
 
     if (d.orderType === "delivery" && !branch.deliveryEnabled) {
-      res.status(400).json({ error: "Delivery is currently disabled for this branch." });
+      res
+        .status(400)
+        .json({ error: "Delivery is currently disabled for this branch." });
       return;
     }
     if (d.orderType === "pickup" && !branch.pickupEnabled) {
-      res.status(400).json({ error: "Pickup is currently disabled for this branch." });
+      res
+        .status(400)
+        .json({ error: "Pickup is currently disabled for this branch." });
       return;
     }
     if (d.orderType === "dine_in" && !branch.dineInEnabled) {
-      res.status(400).json({ error: "Dine-in ordering is currently disabled for this branch." });
-      return;
-    }
-    if (d.orderType === "delivery" && (!d.deliveryAddress || !d.deliveryAddress.trim())) {
-      res.status(400).json({ error: "Delivery address is required for delivery orders." });
-      return;
-    }
-
-    // 2. Fetch authoritative menu items, variants, add-on options, and branch overrides from DB
-    const itemIds = [...new Set(d.items.map((i) => i.menuItemId))];
-    const [dbItems, dbVariants, dbBranchSettings, dbAddonGroups, dbAddonOptions] = await Promise.all([
-      db.select().from(menuItemsTable).where(inArray(menuItemsTable.id, itemIds)),
-      db.select().from(menuVariantsTable).where(inArray(menuVariantsTable.menuItemId, itemIds)),
-      db
-        .select()
-        .from(branchMenuItemsTable)
-        .where(
-          and(
-            eq(branchMenuItemsTable.branchId, branch.id),
-            inArray(branchMenuItemsTable.menuItemId, itemIds),
-          ),
-        ),
-      db.select().from(addonGroupsTable),
-      db.select().from(addonOptionsTable),
-    ]);
-
-    const itemMap = new Map(dbItems.map((i) => [i.id, i]));
-    const variantMap = new Map(dbVariants.map((v) => [v.id, v]));
-    const branchSettingMap = new Map(dbBranchSettings.map((b) => [b.menuItemId, b]));
-    const groupMap = new Map(dbAddonGroups.map((g) => [g.id, g]));
-    const optionMap = new Map(dbAddonOptions.map((o) => [o.id, o]));
-
-    let subtotal = 0;
-    const preparedLines: Array<{
-      menuItemId: number;
-      itemName: string;
-      variantName: string | null;
-      quantity: number;
-      unitPrice: number;
-      lineTotal: number;
-      specialInstructions: string | null;
-      kitchenStation: string;
-      addons: OrderAddonSnapshotData[];
-    }> = [];
-
-    for (const line of d.items) {
-      const dbItem = itemMap.get(line.menuItemId);
-      if (!dbItem || !dbItem.isPublished) {
-        res.status(400).json({ error: `Menu item #${line.menuItemId} is unavailable.` });
-        return;
-      }
-
-      const bs = branchSettingMap.get(dbItem.id);
-      if (bs && !bs.isAvailable) {
-        res.status(400).json({ error: `${dbItem.name} is currently sold out at ${branch.name}.` });
-        return;
-      }
-
-      let baseUnitPrice = bs?.priceOverride ?? dbItem.basePrice;
-      let variantName: string | null = null;
-      if (line.variantId) {
-        const variant = variantMap.get(line.variantId);
-        if (!variant || variant.menuItemId !== dbItem.id) {
-          res.status(400).json({ error: `Invalid portion/variant selected for ${dbItem.name}.` });
-          return;
-        }
-        baseUnitPrice = variant.price;
-        variantName = variant.name;
-      }
-
-      const addonSnapshots: OrderAddonSnapshotData[] = [];
-      let addonsUnitTotal = 0;
-      for (const optId of line.addonOptionIds ?? []) {
-        const opt = optionMap.get(optId);
-        if (!opt || !opt.isAvailable) continue;
-        const grp = groupMap.get(opt.addonGroupId);
-        addonsUnitTotal += opt.price;
-        addonSnapshots.push({
-          addonOptionId: opt.id,
-          groupName: grp?.name ?? "Add-on",
-          optionName: opt.name,
-          price: opt.price,
+      res
+        .status(400)
+        .json({
+          error: "Dine-in ordering is currently disabled for this branch.",
         });
-      }
-
-      const unitPrice = Math.round((baseUnitPrice + addonsUnitTotal) * 100) / 100;
-      const lineTotal = Math.round(unitPrice * line.quantity * 100) / 100;
-      subtotal += lineTotal;
-
-      preparedLines.push({
-        menuItemId: dbItem.id,
-        itemName: dbItem.name,
-        variantName,
-        quantity: line.quantity,
-        unitPrice,
-        lineTotal,
-        specialInstructions: line.specialInstructions ?? null,
-        kitchenStation: dbItem.kitchenStation,
-        addons: addonSnapshots,
-      });
+      return;
+    }
+    if (
+      d.orderType === "delivery" &&
+      (!d.deliveryAddress || !d.deliveryAddress.trim())
+    ) {
+      res
+        .status(400)
+        .json({ error: "Delivery address is required for delivery orders." });
+      return;
     }
 
-    // 3. Server-side coupon discount validation
-    let discountAmount = 0;
-    let appliedCouponCode: string | null = null;
-    if (d.couponCode && d.couponCode.trim()) {
-      const codeUpper = d.couponCode.trim().toUpperCase();
-      const [promo] = await db
-        .select()
-        .from(promotionsTable)
-        .where(eq(promotionsTable.code, codeUpper));
+    // 2. Prices and rules come from the database, never from the browser
+    const preparedLines = await priceLines(branch, d.orderType, d.items);
+    const subtotal = money(
+      preparedLines.reduce((sum, l) => sum + l.lineTotal, 0),
+    );
 
-      if (
-        promo &&
-        promo.isActive &&
-        (promo.branchId === null || promo.branchId === branch.id) &&
-        subtotal >= promo.minOrderAmount &&
-        (promo.usageLimit === null || promo.usedCount < promo.usageLimit)
-      ) {
-        if (promo.discountType === "percentage") {
-          discountAmount = Math.round((subtotal * promo.discountValue) / 100);
-          if (promo.maxDiscountAmount && discountAmount > promo.maxDiscountAmount) {
-            discountAmount = promo.maxDiscountAmount;
-          }
-        } else {
-          discountAmount = Math.min(promo.discountValue, subtotal);
-        }
-        appliedCouponCode = promo.code;
-        await db
-          .update(promotionsTable)
-          .set({ usedCount: promo.usedCount + 1 })
-          .where(eq(promotionsTable.id, promo.id));
-      }
-    }
-
-    // 4. Server-side delivery fee, tax & service charge
+    // 3. Delivery zone, fee and minimum order
     let deliveryFee = 0;
     let estimatedMinutes = branch.estimatedPrepMinutes;
     if (d.orderType === "delivery") {
-      const zones = branch.deliveryZones ?? [];
-      const matchedZone = zones.find((z) => z.name === d.deliveryZone) ?? zones[0];
-      deliveryFee = matchedZone ? matchedZone.fee : 150;
-      estimatedMinutes = matchedZone ? matchedZone.estimatedMinutes : branch.estimatedDeliveryMinutes;
+      const zone = (branch.deliveryZones ?? []).find(
+        (z) => z.name === d.deliveryZone,
+      );
+      if (!zone)
+        throw new HttpError(
+          400,
+          "Please choose a delivery area from the list.",
+        );
+      if (channel === "website" && subtotal < zone.minOrder)
+        throw new HttpError(
+          400,
+          `The minimum order for ${zone.name} is ${rupees(zone.minOrder)}.`,
+        );
+      deliveryFee = zone.fee;
+      estimatedMinutes = zone.estimatedMinutes;
     }
 
-    const taxableAmount = Math.max(0, subtotal - discountAmount);
-    const taxAmount = Math.round((taxableAmount * (branch.taxRatePercent ?? 0)) / 100);
-    const serviceChargeAmount =
-      d.orderType === "dine_in"
-        ? Math.round((taxableAmount * (branch.serviceChargePercent ?? 0)) / 100)
-        : 0;
-
-    const grandTotal = Math.max(
-      0,
-      Math.round((taxableAmount + taxAmount + serviceChargeAmount + deliveryFee) * 100) / 100,
-    );
+    // 4. Payment method must be switched on for this branch
+    const pay = branch.paymentConfig;
+    const payOk = {
+      cod: pay.codEnabled && d.orderType === "delivery",
+      cash_at_restaurant:
+        pay.cashAtRestaurantEnabled && d.orderType !== "delivery",
+      bank_transfer: pay.bankTransferEnabled,
+      qr_payment: pay.qrPaymentEnabled,
+    }[d.paymentMethod];
+    if (channel === "website" && !payOk)
+      throw new HttpError(
+        400,
+        "This payment method is not available. Please choose another one.",
+      );
 
     // 5. Payment status logic (uploading a receipt NEVER auto-verifies!)
     let paymentStatus: string = "unpaid";
-    if (d.paymentMethod === "bank_transfer" || d.paymentMethod === "qr_payment") {
+    if (
+      d.paymentMethod === "bank_transfer" ||
+      d.paymentMethod === "qr_payment"
+    ) {
       if (d.receiptUrl || d.transactionRef) {
         paymentStatus = "pending_verification";
       } else {
@@ -330,54 +290,80 @@ router.post("/orders", async (req: Request, res: Response) => {
       paymentStatus = "verified";
     }
 
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const orderNumber = `MG-${new Date().toISOString().slice(2, 7).replace("-", "")}-${randomSuffix}`;
-
-    const [createdOrder] = await db
-      .insert(ordersTable)
-      .values({
-        orderNumber,
-        idempotencyKey: d.idempotencyKey ?? null,
-        branchId: branch.id,
-        branchName: branch.name,
-        channel,
+    const couponCode = d.couponCode?.trim().toUpperCase() || null;
+    const { createdOrder, createdItems } = await db.transaction(async (tx) => {
+      let discountAmount = 0;
+      if (couponCode) {
+        // Locking the coupon means a "one use" coupon really is used once.
+        const [promo] = await tx
+          .select()
+          .from(promotionsTable)
+          .where(eq(promotionsTable.code, couponCode))
+          .for("update");
+        discountAmount = couponDiscount(promo, branch.id, subtotal);
+        await tx
+          .update(promotionsTable)
+          .set({ usedCount: promo.usedCount + 1 })
+          .where(eq(promotionsTable.id, promo.id));
+      }
+      const totals = orderTotals(branch, {
         orderType: d.orderType,
-        status: channel === "pos" ? "accepted" : "pending",
-        paymentMethod: d.paymentMethod,
-        paymentStatus,
-        customerName: d.customerName.trim(),
-        customerPhone: d.customerPhone.trim(),
-        customerEmail: d.customerEmail ?? null,
-        deliveryAddress: d.deliveryAddress ?? null,
-        deliveryZone: d.deliveryZone ?? null,
-        tableNumber: d.tableNumber ?? null,
-        tableSessionId: req.body.tableSessionId ? Number(req.body.tableSessionId) : null,
-        linkedTableName: req.body.linkedTableName ? String(req.body.linkedTableName) : null,
-        deliveryStatus: d.orderType === "delivery" ? "new" : null,
-        pickupTime: d.pickupTime ?? null,
-        customerNotes: d.customerNotes ?? null,
-        couponCode: appliedCouponCode,
-        receiptUrl: d.receiptUrl ?? null,
-        transactionRef: d.transactionRef ?? null,
-        estimatedMinutes,
         subtotal,
         discountAmount,
-        taxAmount,
-        serviceChargeAmount,
         deliveryFee,
-        grandTotal,
-      })
-      .returning();
+      });
 
-    const createdItems = await db
-      .insert(orderItemsTable)
-      .values(
-        preparedLines.map((line) => ({
-          orderId: createdOrder.id,
-          ...line,
-        })),
-      )
-      .returning();
+      const [createdOrder] = await tx
+        .insert(ordersTable)
+        .values({
+          orderNumber: newOrderNumber(),
+          idempotencyKey: d.idempotencyKey ?? null,
+          branchId: branch.id,
+          branchName: branch.name,
+          channel,
+          orderType: d.orderType,
+          status: channel === "pos" ? "accepted" : "pending",
+          paymentMethod: d.paymentMethod,
+          paymentStatus,
+          customerName: d.customerName.trim(),
+          customerPhone: d.customerPhone.trim(),
+          customerEmail: d.customerEmail ?? null,
+          deliveryAddress: d.deliveryAddress ?? null,
+          deliveryZone: d.deliveryZone ?? null,
+          tableNumber: d.tableNumber ?? null,
+          tableSessionId:
+            channel === "pos" && req.body.tableSessionId
+              ? Number(req.body.tableSessionId)
+              : null,
+          linkedTableName:
+            channel === "pos" && req.body.linkedTableName
+              ? String(req.body.linkedTableName)
+              : null,
+          deliveryStatus: d.orderType === "delivery" ? "new" : null,
+          pickupTime: d.pickupTime ?? null,
+          customerNotes: d.customerNotes ?? null,
+          couponCode,
+          receiptUrl: d.receiptUrl ?? null,
+          transactionRef: d.transactionRef ?? null,
+          estimatedMinutes,
+          subtotal,
+          discountAmount,
+          deliveryFee,
+          ...totals,
+        })
+        .returning();
+
+      const createdItems = await tx
+        .insert(orderItemsTable)
+        .values(
+          preparedLines.map((line) => ({
+            orderId: createdOrder.id,
+            ...line,
+          })),
+        )
+        .returning();
+      return { createdOrder, createdItems };
+    });
 
     // Automatic recipe-based inventory deduction on dish sale
     await deductRecipeStockForOrder(
@@ -390,8 +376,29 @@ router.post("/orders", async (req: Request, res: Response) => {
       })),
     );
 
-    res.status(201).json(formatOrder(createdOrder, createdItems));
+    const created = formatOrder(createdOrder, createdItems);
+    res.status(201).json(channel === "pos" ? created : forCustomer(created));
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    // Two identical requests at the same moment: the second one gets the order the first one made.
+    const key =
+      typeof req.body?.idempotencyKey === "string"
+        ? req.body.idempotencyKey
+        : null;
+    if (key) {
+      const [existing] = await db
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.idempotencyKey, key));
+      if (existing) {
+        const [order] = await hydrateOrders([existing]);
+        res.status(201).json(forCustomer(order));
+        return;
+      }
+    }
     req.log.error({ err }, "Failed to create order");
     res.status(500).json({ error: "Failed to place order" });
   }
@@ -400,190 +407,134 @@ router.post("/orders", async (req: Request, res: Response) => {
 // ── Add Items (or Attached Take Away Parcel) to an Existing Order ───────────
 router.post("/orders/:id/items", async (req: Request, res: Response) => {
   try {
-    await ensureSeeded();
     const orderId = Number(req.params.id);
-    if (!orderId || Number.isNaN(orderId)) {
-      res.status(400).json({ error: "Invalid order ID" });
-      return;
-    }
+    const [current] = await db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId));
+    if (!current) throw new HttpError(404, "Order not found");
+    const [branch] = await db
+      .select()
+      .from(branchesTable)
+      .where(eq(branchesTable.id, current.branchId));
 
-    const [order] = await db.select().from(ordersTable).where(eq(ordersTable.id, orderId));
-    if (!order) {
-      res.status(404).json({ error: "Order not found" });
-      return;
-    }
-    if (order.status === "cancelled") {
-      res.status(400).json({ error: "Cannot add items to a cancelled order." });
-      return;
-    }
+    const requested: Array<RequestedLine & { isTakeAway?: boolean }> =
+      Array.isArray(req.body?.items) ? req.body.items : [];
+    const priced = await priceLines(branch, current.orderType, requested);
+    const lines = priced.map((line, i) => {
+      const tag =
+        req.body?.asTakeAway || requested[i].isTakeAway
+          ? "[TAKE AWAY PARCEL]"
+          : "[ADDED ITEM]";
+      return {
+        ...line,
+        orderId,
+        specialInstructions: [tag, line.specialInstructions]
+          .filter(Boolean)
+          .join(" "),
+      };
+    });
+    const added = lines.reduce((sum, l) => sum + l.lineTotal, 0);
 
-    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
-    const asTakeAway = Boolean(req.body?.asTakeAway);
-    if (rawItems.length === 0) {
-      res.status(400).json({ error: "Please select at least one item to add." });
-      return;
-    }
-
-    const [branch] = await db.select().from(branchesTable).where(eq(branchesTable.id, order.branchId));
-    const itemIds: number[] = [...new Set<number>(rawItems.map((i: { menuItemId: number }) => Number(i.menuItemId)).filter(Boolean))];
-    const [dbItems, dbVariants, dbBranchSettings, dbAddonGroups, dbAddonOptions] = await Promise.all([
-      db.select().from(menuItemsTable).where(inArray(menuItemsTable.id, itemIds)),
-      db.select().from(menuVariantsTable).where(inArray(menuVariantsTable.menuItemId, itemIds)),
-      db
+    const updated = await db.transaction(async (tx) => {
+      // Lock the order so two people adding at once cannot overwrite each other's total.
+      const [order] = await tx
         .select()
-        .from(branchMenuItemsTable)
-        .where(and(eq(branchMenuItemsTable.branchId, order.branchId), inArray(branchMenuItemsTable.menuItemId, itemIds))),
-      db.select().from(addonGroupsTable),
-      db.select().from(addonOptionsTable),
-    ]);
+        .from(ordersTable)
+        .where(eq(ordersTable.id, orderId))
+        .for("update");
+      if (order.status === "cancelled" || order.status === "completed")
+        throw new HttpError(
+          400,
+          `This order is ${order.status}. Please start a new order.`,
+        );
 
-    const itemMap = new Map(dbItems.map((i) => [i.id, i]));
-    const variantMap = new Map(dbVariants.map((v) => [v.id, v]));
-    const branchSettingMap = new Map(dbBranchSettings.map((b) => [b.menuItemId, b]));
-    const groupMap = new Map(dbAddonGroups.map((g) => [g.id, g]));
-    const optionMap = new Map(dbAddonOptions.map((o) => [o.id, o]));
-
-    let addedSubtotal = 0;
-    const preparedLines: Array<{
-      orderId: number;
-      menuItemId: number;
-      itemName: string;
-      variantName: string | null;
-      quantity: number;
-      unitPrice: number;
-      lineTotal: number;
-      specialInstructions: string | null;
-      kitchenStation: string;
-      addons: OrderAddonSnapshotData[];
-    }> = [];
-
-    for (const line of rawItems) {
-      const dbItem = itemMap.get(Number(line.menuItemId));
-      if (!dbItem) {
-        res.status(400).json({ error: `Menu item #${line.menuItemId} not found.` });
-        return;
-      }
-      const qty = Math.max(1, Number(line.quantity) || 1);
-      const bs = branchSettingMap.get(dbItem.id);
-      let baseUnitPrice = bs?.priceOverride ?? dbItem.basePrice;
-      let variantName: string | null = null;
-      if (line.variantId) {
-        const variant = variantMap.get(Number(line.variantId));
-        if (variant && variant.menuItemId === dbItem.id) {
-          baseUnitPrice = variant.price;
-          variantName = variant.name;
-        }
-      }
-
-      const addonSnapshots: OrderAddonSnapshotData[] = [];
-      let addonsUnitTotal = 0;
-      for (const optId of line.addonOptionIds ?? []) {
-        const opt = optionMap.get(Number(optId));
-        if (!opt || !opt.isAvailable) continue;
-        const grp = groupMap.get(opt.addonGroupId);
-        addonsUnitTotal += opt.price;
-        addonSnapshots.push({
-          addonOptionId: opt.id,
-          groupName: grp?.name ?? "Add-on",
-          optionName: opt.name,
-          price: opt.price,
-        });
-      }
-
-      const unitPrice = Math.round((baseUnitPrice + addonsUnitTotal) * 100) / 100;
-      const lineTotal = Math.round(unitPrice * qty * 100) / 100;
-      addedSubtotal += lineTotal;
-
-      const isLineTakeAway = asTakeAway || Boolean(line.isTakeAway);
-      const rawNote = typeof line.specialInstructions === "string" ? line.specialInstructions.trim() : "";
-      const tag = isLineTakeAway ? "[TAKE AWAY PARCEL]" : "[ADDED ITEM]";
-      const specialInstructions = rawNote ? `${tag} ${rawNote}` : tag;
-
-      preparedLines.push({
-        orderId: order.id,
-        menuItemId: dbItem.id,
-        itemName: dbItem.name,
-        variantName,
-        quantity: qty,
-        unitPrice,
-        lineTotal,
-        specialInstructions,
-        kitchenStation: dbItem.kitchenStation,
-        addons: addonSnapshots,
-      });
-    }
-
-    await db.insert(orderItemsTable).values(preparedLines);
-
-    const newSubtotal = Math.round((order.subtotal + addedSubtotal) * 100) / 100;
-    const taxableAmount = Math.max(0, newSubtotal - order.discountAmount);
-    const taxAmount = Math.round((taxableAmount * (branch?.taxRatePercent ?? 0)) / 100);
-    const serviceChargeAmount =
-      order.orderType === "dine_in"
-        ? Math.round((taxableAmount * (branch?.serviceChargePercent ?? 0)) / 100)
-        : 0;
-    const newGrandTotal = Math.max(
-      0,
-      Math.round((taxableAmount + taxAmount + serviceChargeAmount + order.deliveryFee) * 100) / 100,
-    );
-
-    const nextStatus = order.status === "ready" || order.status === "completed" ? "preparing" : order.status;
-    const [updatedOrder] = await db
-      .update(ordersTable)
-      .set({
-        subtotal: newSubtotal,
-        taxAmount,
-        serviceChargeAmount,
-        grandTotal: newGrandTotal,
-        status: nextStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(ordersTable.id, order.id))
-      .returning();
+      await tx.insert(orderItemsTable).values(lines);
+      const subtotal = money(order.subtotal + added);
+      const totals = orderTotals(branch, { ...order, subtotal });
+      const wasPaid = order.paymentStatus === "verified";
+      const [row] = await tx
+        .update(ordersTable)
+        .set({
+          subtotal,
+          ...totals,
+          status:
+            order.status === "ready" || order.status === "dispatched"
+              ? "preparing"
+              : order.status,
+          ...(wasPaid
+            ? {
+                paymentStatus: "unpaid",
+                paymentVerificationNote: `${rupees(order.grandTotal)} was already paid. Collect ${rupees(totals.grandTotal - order.grandTotal)} more.`,
+              }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(ordersTable.id, orderId))
+        .returning();
+      return row;
+    });
 
     await deductRecipeStockForOrder(
-      order.orderNumber,
-      order.branchId,
-      preparedLines.map((l) => ({
+      updated.orderNumber,
+      updated.branchId,
+      lines.map((l) => ({
         menuItemId: l.menuItemId,
         itemName: l.itemName,
         quantity: l.quantity,
       })),
     );
-
-    const [hydrated] = await hydrateOrders([updatedOrder]);
-    res.status(200).json(hydrated);
+    const [hydrated] = await hydrateOrders([updated]);
+    res.json(hydrated);
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to add items to order");
     res.status(500).json({ error: "Failed to add items to order" });
   }
 });
 
 // ── Public Order Tracking ───────────────────────────────────────────────────
-router.get("/orders/track/:orderNumber", async (req: Request, res: Response) => {
-  try {
-    await ensureSeeded();
-    const params = TrackOrderParams.safeParse({ orderNumber: req.params.orderNumber });
-    if (!params.success) {
-      res.status(400).json({ error: "Invalid order number" });
-      return;
-    }
-    const [order] = await db
-      .select()
-      .from(ordersTable)
-      .where(eq(ordersTable.orderNumber, params.data.orderNumber.trim().toUpperCase()));
+router.get(
+  "/orders/track/:orderNumber",
+  async (req: Request, res: Response) => {
+    try {
+      await ensureSeeded();
+      const params = TrackOrderParams.safeParse({
+        orderNumber: req.params.orderNumber,
+      });
+      if (!params.success) {
+        res.status(400).json({ error: "Invalid order number" });
+        return;
+      }
+      const [order] = await db
+        .select()
+        .from(ordersTable)
+        .where(
+          eq(
+            ordersTable.orderNumber,
+            params.data.orderNumber.trim().toUpperCase(),
+          ),
+        );
 
-    if (!order) {
-      res.status(404).json({ error: "Order not found. Please check your order reference number." });
-      return;
+      if (!order) {
+        res
+          .status(404)
+          .json({
+            error: "Order not found. Please check your order reference number.",
+          });
+        return;
+      }
+      const [hydrated] = await hydrateOrders([order]);
+      res.json(forCustomer(hydrated));
+    } catch (err) {
+      req.log.error({ err }, "Failed to track order");
+      res.status(500).json({ error: "Failed to track order" });
     }
-    const [hydrated] = await hydrateOrders([order]);
-    res.json(hydrated);
-  } catch (err) {
-    req.log.error({ err }, "Failed to track order");
-    res.status(500).json({ error: "Failed to track order" });
-  }
-});
+  },
+);
 
 // ── Single Order ────────────────────────────────────────────────────────────
 router.get("/orders/:id", async (req: Request, res: Response) => {
@@ -613,7 +564,9 @@ router.get("/orders/:id", async (req: Request, res: Response) => {
 // ── Update Order Status / Notes / Staff ─────────────────────────────────────
 router.patch("/orders/:id/status", async (req: Request, res: Response) => {
   try {
-    const params = UpdateOrderStatusParams.safeParse({ id: Number(req.params.id) });
+    const params = UpdateOrderStatusParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid order ID" });
       return;
@@ -623,10 +576,35 @@ router.patch("/orders/:id/status", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Invalid status update" });
       return;
     }
+    const [order] = await db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, params.data.id));
+    const next = parsed.data.status;
+    if (order && next !== undefined && next !== order.status) {
+      if (order.status === "cancelled" || order.status === "completed") {
+        res
+          .status(400)
+          .json({
+            error: `This order is already ${order.status} and cannot be changed.`,
+          });
+        return;
+      }
+      // Kitchen staff move food along; only order staff may complete or cancel.
+      if (
+        !can(req.staff, "orders.manage") &&
+        !["accepted", "preparing", "ready"].includes(next)
+      ) {
+        res.status(403).json({ error: "Please ask the counter to do this." });
+        return;
+      }
+    }
     const updates: Record<string, unknown> = { updatedAt: new Date() };
-    if (parsed.data.status !== undefined) updates.status = parsed.data.status;
-    if (parsed.data.internalNotes !== undefined) updates.internalNotes = parsed.data.internalNotes;
-    if (parsed.data.assignedStaff !== undefined) updates.assignedStaff = parsed.data.assignedStaff;
+    if (next !== undefined) updates.status = next;
+    if (parsed.data.internalNotes !== undefined)
+      updates.internalNotes = parsed.data.internalNotes;
+    if (parsed.data.assignedStaff !== undefined)
+      updates.assignedStaff = parsed.data.assignedStaff;
 
     const [updated] = await db
       .update(ordersTable)
@@ -649,7 +627,9 @@ router.patch("/orders/:id/status", async (req: Request, res: Response) => {
 // ── Verify / Reject Payment Receipt ─────────────────────────────────────────
 router.patch("/orders/:id/payment", async (req: Request, res: Response) => {
   try {
-    const params = VerifyOrderPaymentParams.safeParse({ id: Number(req.params.id) });
+    const params = VerifyOrderPaymentParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid order ID" });
       return;
@@ -686,8 +666,11 @@ router.patch("/orders/:id/payment", async (req: Request, res: Response) => {
 router.get("/kitchen/tickets", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
-    const station = typeof req.query.station === "string" ? req.query.station : undefined;
+    const branchId = req.query.branchId
+      ? Number(req.query.branchId)
+      : undefined;
+    const station =
+      typeof req.query.station === "string" ? req.query.station : undefined;
 
     const activeStatuses = ["pending", "accepted", "preparing", "ready"];
     let orders = await db
@@ -719,7 +702,10 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
           linkedTableName: o.linkedTableName,
           customerName: o.customerName,
           status: o.status,
-          elapsedMinutes: Math.max(1, Math.floor((now - new Date(o.createdAt).getTime()) / 60000)),
+          elapsedMinutes: Math.max(
+            1,
+            Math.floor((now - new Date(o.createdAt).getTime()) / 60000),
+          ),
           customerNotes: o.customerNotes,
           items: filteredItems,
           createdAt: o.createdAt,
@@ -735,29 +721,37 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
 });
 
 // ── Item-level Kitchen Status & Bump ────────────────────────────────────────
-router.patch("/orders/:id/items/:itemId/kitchen-status", async (req: Request, res: Response) => {
-  try {
-    const itemId = Number(req.params.itemId);
-    const kitchenStatus = String(req.body.kitchenStatus || "");
-    const allowed = ["queued", "preparing", "ready", "served", "voided"];
-    if (!allowed.includes(kitchenStatus)) {
-      res.status(400).json({ error: "Invalid kitchenStatus" });
-      return;
+router.patch(
+  "/orders/:id/items/:itemId/kitchen-status",
+  async (req: Request, res: Response) => {
+    try {
+      const itemId = Number(req.params.itemId);
+      const kitchenStatus = String(req.body.kitchenStatus || "");
+      const allowed = ["queued", "preparing", "ready", "served", "voided"];
+      if (!allowed.includes(kitchenStatus)) {
+        res.status(400).json({ error: "Invalid kitchenStatus" });
+        return;
+      }
+      const [updated] = await db
+        .update(orderItemsTable)
+        .set({ kitchenStatus })
+        .where(
+          and(
+            eq(orderItemsTable.id, itemId),
+            eq(orderItemsTable.orderId, Number(req.params.id)),
+          ),
+        )
+        .returning();
+      if (!updated) {
+        res.status(404).json({ error: "Order item not found" });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
     }
-    const [updated] = await db
-      .update(orderItemsTable)
-      .set({ kitchenStatus })
-      .where(eq(orderItemsTable.id, itemId))
-      .returning();
-    if (!updated) {
-      res.status(404).json({ error: "Order item not found" });
-      return;
-    }
-    res.json(updated);
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
+  },
+);
 
 router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
   try {
@@ -784,7 +778,9 @@ router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
 router.get("/admin/dashboard", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
+    const branchId = req.query.branchId
+      ? Number(req.query.branchId)
+      : undefined;
 
     const [branches, allOrders, allItems, allReservations] = await Promise.all([
       db.select().from(branchesTable),
@@ -804,10 +800,14 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
     const totalRevenue = nonCancelled.reduce((sum, o) => sum + o.grandTotal, 0);
     const totalOrders = filteredOrders.length;
     const activeOrdersCount = filteredOrders.filter((o) =>
-      ["pending", "accepted", "preparing", "ready", "dispatched"].includes(o.status),
+      ["pending", "accepted", "preparing", "ready", "dispatched"].includes(
+        o.status,
+      ),
     ).length;
     const pendingVerificationsCount = filteredOrders.filter(
-      (o) => o.paymentStatus === "pending_verification" || o.paymentStatus === "receipt_submitted",
+      (o) =>
+        o.paymentStatus === "pending_verification" ||
+        o.paymentStatus === "receipt_submitted",
     ).length;
 
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -820,11 +820,15 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
     ).length;
 
     const averageOrderValue =
-      nonCancelled.length > 0 ? Math.round(totalRevenue / nonCancelled.length) : 0;
+      nonCancelled.length > 0
+        ? Math.round(totalRevenue / nonCancelled.length)
+        : 0;
 
     // Revenue by branch
     const revenueByBranch = branches.map((b) => {
-      const bOrders = allOrders.filter((o) => o.branchId === b.id && o.status !== "cancelled");
+      const bOrders = allOrders.filter(
+        (o) => o.branchId === b.id && o.status !== "cancelled",
+      );
       return {
         branchId: b.id,
         branchName: b.name,
@@ -842,7 +846,10 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
     }
 
     // Top selling items
-    const itemStats = new Map<string, { quantitySold: number; revenue: number }>();
+    const itemStats = new Map<
+      string,
+      { quantitySold: number; revenue: number }
+    >();
     for (const it of allItems) {
       if (!filteredOrderIds.has(it.orderId)) continue;
       const cur = itemStats.get(it.itemName) ?? { quantitySold: 0, revenue: 0 };
@@ -865,8 +872,14 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
       todayReservationsCount,
       averageOrderValue,
       revenueByBranch,
-      ordersByStatus: [...statusMap.entries()].map(([status, count]) => ({ status, count })),
-      ordersByServiceType: [...serviceMap.entries()].map(([status, count]) => ({ status, count })),
+      ordersByStatus: [...statusMap.entries()].map(([status, count]) => ({
+        status,
+        count,
+      })),
+      ordersByServiceType: [...serviceMap.entries()].map(([status, count]) => ({
+        status,
+        count,
+      })),
       topSellingItems,
       recentOrders,
     });

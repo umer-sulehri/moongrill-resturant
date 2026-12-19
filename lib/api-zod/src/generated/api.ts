@@ -58,7 +58,8 @@ export const ListBranchesResponseItem = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 })
 })
 export const ListBranchesResponse = zod.array(ListBranchesResponseItem)
@@ -109,7 +110,8 @@ export const CreateBranchBody = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 }).optional()
 })
 
@@ -152,7 +154,8 @@ export const CreateBranchResponse = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 })
 })
 
@@ -203,7 +206,8 @@ export const GetBranchResponse = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 })
 })
 
@@ -250,7 +254,8 @@ export const UpdateBranchBody = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 }).optional()
 })
 
@@ -293,7 +298,8 @@ export const UpdateBranchResponse = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 })
 })
 
@@ -349,7 +355,8 @@ export const GetBranchMenuResponse = zod.object({
   "qrPaymentEnabled": zod.boolean(),
   "qrCodeLabel": zod.string().nullish(),
   "qrCodeValue": zod.string().nullish(),
-  "qrInstructions": zod.string().nullish()
+  "qrInstructions": zod.string().nullish(),
+  "qrImageUrl": zod.string().nullish()
 })
 }),
   "categories": zod.array(zod.object({
@@ -361,9 +368,16 @@ export const GetBranchMenuResponse = zod.object({
   "sortOrder": zod.int(),
   "isPublished": zod.boolean()
 })),
+  "subcategories": zod.array(zod.object({
+  "id": zod.int(),
+  "categoryId": zod.int(),
+  "name": zod.string(),
+  "sortOrder": zod.int()
+})),
   "items": zod.array(zod.object({
   "id": zod.int(),
   "categoryId": zod.int(),
+  "subcategoryId": zod.int().nullish(),
   "categoryName": zod.string(),
   "name": zod.string(),
   "slug": zod.string(),

@@ -1117,6 +1117,8 @@ components:
           type: ["string", "null"]
         qrInstructions:
           type: ["string", "null"]
+        qrImageUrl:
+          type: ["string", "null"]
 
     Branch:
       type: object
@@ -1494,6 +1496,8 @@ components:
           type: integer
         categoryId:
           type: integer
+        subcategoryId:
+          type: ["integer", "null"]
         categoryName:
           type: string
         name:
@@ -1543,9 +1547,22 @@ components:
           items:
             $ref: "#/components/schemas/AddonGroup"
 
+    MenuSubcategory:
+      type: object
+      required: [id, categoryId, name, sortOrder]
+      properties:
+        id:
+          type: integer
+        categoryId:
+          type: integer
+        name:
+          type: string
+        sortOrder:
+          type: integer
+
     BranchMenuResponse:
       type: object
-      required: [branch, categories, items]
+      required: [branch, categories, subcategories, items]
       properties:
         branch:
           $ref: "#/components/schemas/Branch"
@@ -1553,6 +1570,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MenuCategory"
+        subcategories:
+          type: array
+          items:
+            $ref: "#/components/schemas/MenuSubcategory"
         items:
           type: array
           items:

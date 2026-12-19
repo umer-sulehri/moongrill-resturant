@@ -43,6 +43,8 @@ export interface BranchPaymentConfig {
   qrCodeValue?: string | null;
   /** @nullable */
   qrInstructions?: string | null;
+  /** @nullable */
+  qrImageUrl?: string | null;
 }
 
 export interface Branch {
@@ -237,6 +239,8 @@ export interface BranchItemSetting {
 export interface CustomerMenuItem {
   id: number;
   categoryId: number;
+  /** @nullable */
+  subcategoryId?: number | null;
   categoryName: string;
   name: string;
   slug: string;
@@ -262,9 +266,17 @@ export interface CustomerMenuItem {
   addonGroups: AddonGroup[];
 }
 
+export interface MenuSubcategory {
+  id: number;
+  categoryId: number;
+  name: string;
+  sortOrder: number;
+}
+
 export interface BranchMenuResponse {
   branch: Branch;
   categories: MenuCategory[];
+  subcategories: MenuSubcategory[];
   items: CustomerMenuItem[];
 }
 

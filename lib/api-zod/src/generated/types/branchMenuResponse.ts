@@ -8,9 +8,11 @@
 import type { Branch } from './branch';
 import type { CustomerMenuItem } from './customerMenuItem';
 import type { MenuCategory } from './menuCategory';
+import type { MenuSubcategory } from './menuSubcategory';
 
 export interface BranchMenuResponse {
   branch: Branch;
   categories: MenuCategory[];
+  subcategories: MenuSubcategory[];
   items: CustomerMenuItem[];
 }

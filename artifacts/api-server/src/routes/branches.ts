@@ -91,6 +91,7 @@ router.post("/branches", async (req: Request, res: Response) => {
           qrCodeLabel: d.paymentConfig?.qrCodeLabel ?? null,
           qrCodeValue: d.paymentConfig?.qrCodeValue ?? null,
           qrInstructions: d.paymentConfig?.qrInstructions ?? null,
+          qrImageUrl: d.paymentConfig?.qrImageUrl ?? null,
         },
       })
       .returning();

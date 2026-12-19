@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, asc, desc } from "drizzle-orm";
+import { and, eq, asc, desc, sql } from "drizzle-orm";
 import {
   db,
   branchesTable,
@@ -35,6 +35,10 @@ import {
   SubscribeNewsletterBody,
 } from "@workspace/api-zod";
 import { ensureSeeded } from "../lib/seed";
+import { HttpError } from "../lib/httpError";
+import { can } from "../lib/session";
+import { couponDiscount, rupees } from "../lib/pricing";
+import { bookingProblem, newBookingCode, sameTableTime } from "../lib/bookings";
 
 const router: IRouter = Router();
 
@@ -42,7 +46,10 @@ const router: IRouter = Router();
 router.get("/promotions", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const promos = await db.select().from(promotionsTable).orderBy(desc(promotionsTable.id));
+    const promos = await db
+      .select()
+      .from(promotionsTable)
+      .orderBy(desc(promotionsTable.id));
     res.json(promos);
   } catch (err) {
     req.log.error({ err }, "Failed to list promotions");
@@ -55,7 +62,11 @@ router.post("/promotions", async (req: Request, res: Response) => {
     await ensureSeeded();
     const parsed = CreatePromotionBody.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid promotion" });
+      res
+        .status(400)
+        .json({
+          error: parsed.error.issues[0]?.message ?? "Invalid promotion",
+        });
       return;
     }
     const d = parsed.data;
@@ -83,7 +94,9 @@ router.post("/promotions", async (req: Request, res: Response) => {
 
 router.patch("/promotions/:id", async (req: Request, res: Response) => {
   try {
-    const params = UpdatePromotionParams.safeParse({ id: Number(req.params.id) });
+    const params = UpdatePromotionParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid promotion ID" });
       return;
@@ -111,12 +124,16 @@ router.patch("/promotions/:id", async (req: Request, res: Response) => {
 
 router.delete("/promotions/:id", async (req: Request, res: Response) => {
   try {
-    const params = DeletePromotionParams.safeParse({ id: Number(req.params.id) });
+    const params = DeletePromotionParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid promotion ID" });
       return;
     }
-    await db.delete(promotionsTable).where(eq(promotionsTable.id, params.data.id));
+    await db
+      .delete(promotionsTable)
+      .where(eq(promotionsTable.id, params.data.id));
     res.json({ deleted: true });
   } catch (err) {
     req.log.error({ err }, "Failed to delete promotion");
@@ -139,43 +156,24 @@ router.post("/promotions/validate", async (req: Request, res: Response) => {
       .from(promotionsTable)
       .where(eq(promotionsTable.code, codeUpper));
 
-    if (!promo || !promo.isActive) {
-      res.json({ valid: false, code: null, discountAmount: 0, message: "Coupon code is invalid or inactive." });
-      return;
-    }
-    if (promo.branchId !== null && promo.branchId !== branchId) {
-      res.json({ valid: false, code: null, discountAmount: 0, message: "This coupon is not valid for the selected branch." });
-      return;
-    }
-    if (subtotal < promo.minOrderAmount) {
+    let discountAmount: number;
+    try {
+      discountAmount = couponDiscount(promo, branchId, subtotal);
+    } catch (problem) {
       res.json({
         valid: false,
         code: null,
         discountAmount: 0,
-        message: `Minimum order of Rs. ${promo.minOrderAmount.toLocaleString()} required for ${promo.code}.`,
+        message: (problem as Error).message,
       });
       return;
-    }
-    if (promo.usageLimit !== null && promo.usedCount >= promo.usageLimit) {
-      res.json({ valid: false, code: null, discountAmount: 0, message: "This coupon has reached its usage limit." });
-      return;
-    }
-
-    let discountAmount = 0;
-    if (promo.discountType === "percentage") {
-      discountAmount = Math.round((subtotal * promo.discountValue) / 100);
-      if (promo.maxDiscountAmount && discountAmount > promo.maxDiscountAmount) {
-        discountAmount = promo.maxDiscountAmount;
-      }
-    } else {
-      discountAmount = Math.min(promo.discountValue, subtotal);
     }
 
     res.json({
       valid: true,
       code: promo.code,
       discountAmount,
-      message: `${promo.title} applied — you save Rs. ${discountAmount.toLocaleString()}!`,
+      message: `${promo.title} applied. You save ${rupees(discountAmount)}.`,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to validate coupon");
@@ -187,8 +185,13 @@ router.post("/promotions/validate", async (req: Request, res: Response) => {
 router.get("/tables", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
-    let tables = await db.select().from(restaurantTablesTable).orderBy(asc(restaurantTablesTable.id));
+    const branchId = req.query.branchId
+      ? Number(req.query.branchId)
+      : undefined;
+    let tables = await db
+      .select()
+      .from(restaurantTablesTable)
+      .orderBy(asc(restaurantTablesTable.id));
     if (branchId && !Number.isNaN(branchId)) {
       tables = tables.filter((t) => t.branchId === branchId);
     }
@@ -204,7 +207,9 @@ router.post("/tables", async (req: Request, res: Response) => {
     await ensureSeeded();
     const parsed = CreateTableBody.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid table" });
+      res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message ?? "Invalid table" });
       return;
     }
     const trimmedName = parsed.data.name.trim();
@@ -212,8 +217,16 @@ router.post("/tables", async (req: Request, res: Response) => {
       .select()
       .from(restaurantTablesTable)
       .where(eq(restaurantTablesTable.branchId, parsed.data.branchId));
-    if (existingTables.some((t) => t.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
-      res.status(409).json({ error: `Table "${trimmedName}" already exists in this branch. Duplicate entries are not allowed.` });
+    if (
+      existingTables.some(
+        (t) => t.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+      )
+    ) {
+      res
+        .status(409)
+        .json({
+          error: `Table "${trimmedName}" already exists in this branch. Duplicate entries are not allowed.`,
+        });
       return;
     }
 
@@ -248,18 +261,36 @@ router.patch("/tables/:id", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Invalid table update" });
       return;
     }
-    const [current] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, params.data.id));
+    const [current] = await db
+      .select()
+      .from(restaurantTablesTable)
+      .where(eq(restaurantTablesTable.id, params.data.id));
     if (!current) {
       res.status(404).json({ error: "Table not found" });
       return;
     }
-    if (parsed.data.name && parsed.data.name.trim().toLowerCase() !== current.name.trim().toLowerCase()) {
+    if (
+      parsed.data.name &&
+      parsed.data.name.trim().toLowerCase() !==
+        current.name.trim().toLowerCase()
+    ) {
       const siblings = await db
         .select()
         .from(restaurantTablesTable)
         .where(eq(restaurantTablesTable.branchId, current.branchId));
-      if (siblings.some((t) => t.id !== current.id && t.name.trim().toLowerCase() === parsed.data.name!.trim().toLowerCase())) {
-        res.status(409).json({ error: `Table "${parsed.data.name.trim()}" already exists in this branch.` });
+      if (
+        siblings.some(
+          (t) =>
+            t.id !== current.id &&
+            t.name.trim().toLowerCase() ===
+              parsed.data.name!.trim().toLowerCase(),
+        )
+      ) {
+        res
+          .status(409)
+          .json({
+            error: `Table "${parsed.data.name.trim()}" already exists in this branch.`,
+          });
         return;
       }
     }
@@ -282,7 +313,9 @@ router.delete("/tables/:id", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Invalid table ID" });
       return;
     }
-    await db.delete(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
+    await db
+      .delete(restaurantTablesTable)
+      .where(eq(restaurantTablesTable.id, id));
     res.json({ deleted: true });
   } catch (err) {
     req.log.error({ err }, "Failed to delete table");
@@ -294,11 +327,18 @@ router.delete("/tables/:id", async (req: Request, res: Response) => {
 router.get("/reservations", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
-    const date = typeof req.query.date === "string" ? req.query.date : undefined;
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const branchId = req.query.branchId
+      ? Number(req.query.branchId)
+      : undefined;
+    const date =
+      typeof req.query.date === "string" ? req.query.date : undefined;
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
 
-    let list = await db.select().from(reservationsTable).orderBy(desc(reservationsTable.createdAt));
+    let list = await db
+      .select()
+      .from(reservationsTable)
+      .orderBy(desc(reservationsTable.createdAt));
     if (branchId && !Number.isNaN(branchId)) {
       list = list.filter((r) => r.branchId === branchId);
     }
@@ -320,18 +360,45 @@ router.post("/reservations", async (req: Request, res: Response) => {
     await ensureSeeded();
     const raw = req.body ?? {};
     const branchId = Number(raw.branchId);
-    const customerName = typeof raw.customerName === "string" ? raw.customerName.trim() : "";
-    const customerPhone = typeof raw.customerPhone === "string" ? raw.customerPhone.trim() : "";
-    const customerEmail = typeof raw.customerEmail === "string" && raw.customerEmail.trim() ? raw.customerEmail.trim() : null;
-    const reservationDate = typeof raw.reservationDate === "string" ? raw.reservationDate.trim() : "";
-    const timeSlot = typeof raw.timeSlot === "string" ? raw.timeSlot.trim() : "";
-    const guestCount = Number(raw.guestCount) || 2;
-    const bookingType = typeof raw.bookingType === "string" && raw.bookingType.trim() ? raw.bookingType.trim() : null;
-    const seatingPreference = bookingType ?? (typeof raw.seatingPreference === "string" && raw.seatingPreference.trim() ? raw.seatingPreference.trim() : "Advance Booking");
-    const specialRequest = typeof raw.specialRequest === "string" && raw.specialRequest.trim() ? raw.specialRequest.trim() : null;
+    const customerName =
+      typeof raw.customerName === "string" ? raw.customerName.trim() : "";
+    const customerPhone =
+      typeof raw.customerPhone === "string" ? raw.customerPhone.trim() : "";
+    const customerEmail =
+      typeof raw.customerEmail === "string" && raw.customerEmail.trim()
+        ? raw.customerEmail.trim()
+        : null;
+    const reservationDate =
+      typeof raw.reservationDate === "string" ? raw.reservationDate.trim() : "";
+    const timeSlot =
+      typeof raw.timeSlot === "string" ? raw.timeSlot.trim() : "";
+    const guestCount = Number(raw.guestCount ?? 2);
+    const bookingType =
+      typeof raw.bookingType === "string" && raw.bookingType.trim()
+        ? raw.bookingType.trim()
+        : null;
+    const seatingPreference =
+      bookingType ??
+      (typeof raw.seatingPreference === "string" && raw.seatingPreference.trim()
+        ? raw.seatingPreference.trim()
+        : "Advance Booking");
+    const specialRequest =
+      typeof raw.specialRequest === "string" && raw.specialRequest.trim()
+        ? raw.specialRequest.trim()
+        : null;
 
-    if (!branchId || Number.isNaN(branchId) || !customerName || !reservationDate || !timeSlot) {
-      res.status(400).json({ error: "Branch, guest name, date, and time slot are required." });
+    if (
+      !branchId ||
+      Number.isNaN(branchId) ||
+      !customerName ||
+      !reservationDate ||
+      !timeSlot
+    ) {
+      res
+        .status(400)
+        .json({
+          error: "Branch, guest name, date, and time slot are required.",
+        });
       return;
     }
 
@@ -344,82 +411,122 @@ router.post("/reservations", async (req: Request, res: Response) => {
       return;
     }
 
+    const isStaff = can(req.staff, "reservations.manage", "pos.use");
+    const invalid = bookingProblem({
+      reservationDate,
+      timeSlot,
+      guestCount,
+      customerPhone,
+      isStaff,
+    });
+    if (invalid) {
+      res.status(400).json({ error: invalid });
+      return;
+    }
+
     const activeStatuses = new Set(["pending", "confirmed", "seated"]);
-    const sameDayRes = await db
-      .select()
-      .from(reservationsTable)
-      .where(eq(reservationsTable.branchId, branch.id));
-
-    // Prevent duplicate booking for same phone + date + time slot (only when phone is provided)
-    if (customerPhone.length > 0) {
-      const normalizedPhone = customerPhone.replace(/\s+/g, "");
-      const dupPhone = sameDayRes.find(
+    const result = await db.transaction(async (tx) => {
+      // One booking at a time per branch, so two guests cannot take the last table together.
+      await tx.execute(sql`select pg_advisory_xact_lock(7001, ${branch.id})`);
+      const sameDayRes = (
+        await tx
+          .select()
+          .from(reservationsTable)
+          .where(eq(reservationsTable.branchId, branch.id))
+      ).filter(
         (r) =>
-          activeStatuses.has(r.status) &&
-          r.reservationDate === reservationDate &&
-          r.timeSlot === timeSlot &&
-          r.customerPhone.trim().length > 0 &&
-          r.customerPhone.replace(/\s+/g, "") === normalizedPhone,
+          r.reservationDate === reservationDate && activeStatuses.has(r.status),
       );
-      if (dupPhone) {
-        res.status(409).json({
-          error: `A booking for ${customerPhone} already exists on ${reservationDate} at ${timeSlot}.`,
-        });
-        return;
-      }
-    }
 
-    // Optional tableId passed during admin manual booking — block if already booked!
-    const requestedTableId = typeof raw.tableId === "number" ? raw.tableId : null;
-    let assignedTableName: string | null = null;
-    if (requestedTableId) {
-      const [tbl] = await db
-        .select()
-        .from(restaurantTablesTable)
-        .where(eq(restaurantTablesTable.id, requestedTableId));
-      if (!tbl) {
-        res.status(404).json({ error: "Selected table not found" });
-        return;
+      if (customerPhone) {
+        const phone = customerPhone.replace(/\D/g, "");
+        if (
+          sameDayRes.some(
+            (r) =>
+              r.timeSlot === timeSlot &&
+              r.customerPhone.replace(/\D/g, "") === phone,
+          )
+        )
+          throw new HttpError(
+            409,
+            `There is already a booking for this phone on ${reservationDate} at ${timeSlot}.`,
+          );
       }
-      const alreadyBooked = sameDayRes.find(
-        (r) =>
-          activeStatuses.has(r.status) &&
-          r.reservationDate === reservationDate &&
-          r.timeSlot === timeSlot &&
-          r.tableId === requestedTableId,
-      );
-      if (alreadyBooked) {
-        res.status(409).json({
-          error: `Table ${tbl.name} is already booked on ${reservationDate} at ${timeSlot}. Choose another table.`,
-        });
-        return;
+      if (!isStaff) {
+        const tables = await tx
+          .select()
+          .from(restaurantTablesTable)
+          .where(eq(restaurantTablesTable.branchId, branch.id));
+        const seats = tables.reduce((sum, t) => sum + t.capacity, 0);
+        const booked = sameDayRes
+          .filter((r) => sameTableTime(r.timeSlot, timeSlot))
+          .reduce((sum, r) => sum + r.guestCount, 0);
+        if (seats > 0 && booked + guestCount > seats)
+          throw new HttpError(
+            409,
+            "We are full at this time. Please pick another time, or call us.",
+          );
       }
-      assignedTableName = tbl.name;
-    }
 
-    const code = `MG-RES-${Math.floor(1000 + Math.random() * 9000)}`;
-    const [created] = await db
-      .insert(reservationsTable)
-      .values({
-        reservationCode: code,
-        branchId: branch.id,
-        branchName: branch.name,
-        customerName,
-        customerPhone,
-        customerEmail,
-        reservationDate,
-        timeSlot,
-        guestCount,
-        seatingPreference,
-        specialRequest,
-        tableId: requestedTableId,
-        tableName: assignedTableName,
-        status: "confirmed",
-      })
-      .returning();
+      // Optional tableId passed during admin manual booking — block if already booked!
+      const requestedTableId =
+        typeof raw.tableId === "number" ? raw.tableId : null;
+      let assignedTableName: string | null = null;
+      if (requestedTableId) {
+        const [tbl] = await tx
+          .select()
+          .from(restaurantTablesTable)
+          .where(
+            and(
+              eq(restaurantTablesTable.id, requestedTableId),
+              eq(restaurantTablesTable.branchId, branch.id),
+            ),
+          );
+        if (!tbl) throw new HttpError(404, "Selected table not found");
+        if (
+          sameDayRes.some(
+            (r) =>
+              r.tableId === requestedTableId &&
+              sameTableTime(r.timeSlot, timeSlot),
+          )
+        )
+          throw new HttpError(
+            409,
+            `Table ${tbl.name} is already booked around ${timeSlot}. Choose another table.`,
+          );
+        assignedTableName = tbl.name;
+      }
 
-    res.status(201).json({ ...created, createdAt: created.createdAt.toISOString() });
+      const [created] = await tx
+        .insert(reservationsTable)
+        .values({
+          reservationCode: newBookingCode(),
+          branchId: branch.id,
+          branchName: branch.name,
+          customerName,
+          customerPhone,
+          customerEmail,
+          reservationDate,
+          timeSlot,
+          guestCount,
+          seatingPreference,
+          specialRequest,
+          tableId: requestedTableId,
+          tableName: assignedTableName,
+          status: "confirmed",
+        })
+        .returning();
+      return created;
+    });
+
+    res
+      .status(201)
+      .json({ ...result, createdAt: result.createdAt.toISOString() });
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err }, "Failed to create reservation");
     res.status(500).json({ error: "Failed to book reservation" });
   }
@@ -427,7 +534,9 @@ router.post("/reservations", async (req: Request, res: Response) => {
 
 router.patch("/reservations/:id", async (req: Request, res: Response) => {
   try {
-    const params = UpdateReservationParams.safeParse({ id: Number(req.params.id) });
+    const params = UpdateReservationParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid reservation ID" });
       return;
@@ -449,7 +558,8 @@ router.patch("/reservations/:id", async (req: Request, res: Response) => {
 
     const updates: Record<string, unknown> = {};
     if (parsed.data.status !== undefined) updates.status = parsed.data.status;
-    if (parsed.data.specialRequest !== undefined) updates.specialRequest = parsed.data.specialRequest;
+    if (parsed.data.specialRequest !== undefined)
+      updates.specialRequest = parsed.data.specialRequest;
     if (parsed.data.tableId !== undefined) {
       updates.tableId = parsed.data.tableId;
       if (parsed.data.tableId) {
@@ -472,7 +582,7 @@ router.patch("/reservations/:id", async (req: Request, res: Response) => {
             r.id !== current.id &&
             activeStatuses.has(r.status) &&
             r.reservationDate === current.reservationDate &&
-            r.timeSlot === current.timeSlot &&
+            sameTableTime(r.timeSlot, current.timeSlot) &&
             r.tableId === parsed.data.tableId,
         );
         if (conflict) {
@@ -531,7 +641,10 @@ router.get("/cms/homepage", async (req: Request, res: Response) => {
         .from(testimonialsTable)
         .where(eq(testimonialsTable.isPublished, true))
         .orderBy(desc(testimonialsTable.id)),
-      db.select().from(restaurantEventsTable).orderBy(asc(restaurantEventsTable.id)),
+      db
+        .select()
+        .from(restaurantEventsTable)
+        .orderBy(asc(restaurantEventsTable.id)),
     ]);
 
     res.json({
@@ -610,7 +723,9 @@ router.post("/cms/hero-slides", async (req: Request, res: Response) => {
 
 router.patch("/cms/hero-slides/:id", async (req: Request, res: Response) => {
   try {
-    const params = UpdateHeroSlideParams.safeParse({ id: Number(req.params.id) });
+    const params = UpdateHeroSlideParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid hero slide ID" });
       return;
@@ -638,12 +753,16 @@ router.patch("/cms/hero-slides/:id", async (req: Request, res: Response) => {
 
 router.delete("/cms/hero-slides/:id", async (req: Request, res: Response) => {
   try {
-    const params = DeleteHeroSlideParams.safeParse({ id: Number(req.params.id) });
+    const params = DeleteHeroSlideParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid hero slide ID" });
       return;
     }
-    await db.delete(heroSlidesTable).where(eq(heroSlidesTable.id, params.data.id));
+    await db
+      .delete(heroSlidesTable)
+      .where(eq(heroSlidesTable.id, params.data.id));
     res.json({ deleted: true });
   } catch (err) {
     req.log.error({ err }, "Failed to delete hero slide");
@@ -654,7 +773,10 @@ router.delete("/cms/hero-slides/:id", async (req: Request, res: Response) => {
 router.get("/cms/testimonials", async (req: Request, res: Response) => {
   try {
     await ensureSeeded();
-    const list = await db.select().from(testimonialsTable).orderBy(desc(testimonialsTable.id));
+    const list = await db
+      .select()
+      .from(testimonialsTable)
+      .orderBy(desc(testimonialsTable.id));
     res.json(list);
   } catch (err) {
     req.log.error({ err }, "Failed to list testimonials");
@@ -677,7 +799,9 @@ router.post("/cms/testimonials", async (req: Request, res: Response) => {
         roleOrBranch: parsed.data.roleOrBranch ?? null,
         reviewText: parsed.data.reviewText,
         rating: parsed.data.rating,
-        isPublished: parsed.data.isPublished ?? true,
+        // Visitor reviews wait for approval in Website > Reviews.
+        isPublished:
+          can(req.staff, "cms.manage") && (parsed.data.isPublished ?? true),
       })
       .returning();
     res.status(201).json(created);
@@ -689,7 +813,9 @@ router.post("/cms/testimonials", async (req: Request, res: Response) => {
 
 router.patch("/cms/testimonials/:id", async (req: Request, res: Response) => {
   try {
-    const params = UpdateTestimonialParams.safeParse({ id: Number(req.params.id) });
+    const params = UpdateTestimonialParams.safeParse({
+      id: Number(req.params.id),
+    });
     if (!params.success) {
       res.status(400).json({ error: "Invalid testimonial ID" });
       return;
@@ -731,7 +857,8 @@ router.post("/cms/newsletter", async (req: Request, res: Response) => {
 
     res.status(201).json({
       subscribed: true,
-      message: "Welcome to the Moon Grill table! You will receive our seasonal offers and events.",
+      message:
+        "Welcome to the Moon Grill table! You will receive our seasonal offers and events.",
     });
   } catch (err) {
     req.log.error({ err }, "Failed to subscribe newsletter");

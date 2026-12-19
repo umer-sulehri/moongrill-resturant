@@ -11,6 +11,8 @@ import type { MenuVariant } from './menuVariant';
 export interface CustomerMenuItem {
   id: number;
   categoryId: number;
+  /** @nullable */
+  subcategoryId?: number | null;
   categoryName: string;
   name: string;
   slug: string;

@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import {
   db,
   restaurantFloorsTable,
@@ -157,6 +157,11 @@ router.post("/tables/:id/session", async (req: Request, res: Response) => {
     const [table] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, id));
     if (!table) { res.status(404).json({ error: "Table not found" }); return; }
 
+    if (table.activeSessionId) {
+      res.status(400).json({ error: `${table.name} already has guests. Close that table first.` });
+      return;
+    }
+
     const [session] = await db
       .insert(tableSessionsTable)
       .values({
@@ -198,6 +203,7 @@ router.post("/tables/:id/transfer", async (req: Request, res: Response) => {
     const [fromTable] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, fromId));
     const [toTable] = await db.select().from(restaurantTablesTable).where(eq(restaurantTablesTable.id, toId));
     if (!fromTable || !toTable) { res.status(404).json({ error: "Table not found" }); return; }
+    if (fromTable.branchId !== toTable.branchId) { res.status(400).json({ error: "Both tables must be in the same branch" }); return; }
     if (toTable.status !== "available") { res.status(400).json({ error: "Target table must be available" }); return; }
 
     await db
@@ -220,7 +226,13 @@ router.post("/tables/:id/transfer", async (req: Request, res: Response) => {
     await db
       .update(ordersTable)
       .set({ tableNumber: toTable.name, updatedAt: new Date() })
-      .where(eq(ordersTable.tableNumber, fromTable.name));
+      .where(
+        and(
+          eq(ordersTable.branchId, fromTable.branchId),
+          eq(ordersTable.tableNumber, fromTable.name),
+          notInArray(ordersTable.status, ["completed", "cancelled"]),
+        ),
+      );
 
     await db.insert(tableHistoryTable).values({
       branchId: fromTable.branchId,

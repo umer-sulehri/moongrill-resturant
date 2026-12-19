@@ -4,6 +4,18 @@ import {
   RequestUploadUrlResponse,
 } from "@workspace/api-zod";
 import { Router, type IRouter, type Request, type Response } from "express";
+import { eq } from "drizzle-orm";
+import { db, ordersTable } from "@workspace/db";
+import { HttpError } from "../lib/httpError";
+import { can } from "../lib/session";
+import {
+  MAX_UPLOAD_BYTES,
+  createUploadLink,
+  isAllowedType,
+  receiveUpload,
+  sendUpload,
+  usesLocalUploads,
+} from "../lib/localUploads";
 import {
   ObjectNotFoundError,
   ObjectStorageService,
@@ -12,15 +24,6 @@ import {
 const router: IRouter = Router();
 const objectStorageService = new ObjectStorageService();
 
-const ALLOWED_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "application/pdf",
-]);
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 /**
  * POST /storage/uploads/request-url
@@ -37,7 +40,7 @@ router.post(
     }
 
     const { name, size, contentType } = parsed.data;
-    if (!ALLOWED_MIME_TYPES.has(contentType.toLowerCase())) {
+    if (!isAllowedType(contentType)) {
       res
         .status(400)
         .json({ error: "Only JPG, PNG, WebP, GIF, or PDF receipts/images are allowed" });
@@ -45,6 +48,11 @@ router.post(
     }
     if (size > MAX_UPLOAD_BYTES) {
       res.status(400).json({ error: "File size must be under 10 MB" });
+      return;
+    }
+
+    if (usesLocalUploads()) {
+      res.json({ ...createUploadLink(contentType), metadata: { name, size, contentType } });
       return;
     }
 
@@ -66,6 +74,11 @@ router.post(
     }
   },
 );
+
+router.put("/storage/local/:token", async (req: Request, res: Response) => {
+  await receiveUpload(req, String(req.params.token));
+  res.json({ ok: true });
+});
 
 router.get(
   "/storage/public-objects/*filePath",
@@ -103,6 +116,27 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
     const raw = req.params.path;
     const wildcardPath = Array.isArray(raw) ? raw.join("/") : raw;
     const objectPath = `/objects/${wildcardPath}`;
+
+    // Payment receipts are private: only staff of that branch who handle orders may open them.
+    const [order] = await db
+      .select({ branchId: ordersTable.branchId })
+      .from(ordersTable)
+      .where(eq(ordersTable.receiptUrl, objectPath))
+      .limit(1);
+    if (order) {
+      const ok =
+        can(req.staff, "orders.view", "orders.verify_payment") &&
+        (req.staff?.canAccessAllBranches || req.staff?.branchId === order.branchId);
+      if (!ok) {
+        res.status(403).json({ error: "Only staff can open this receipt." });
+        return;
+      }
+      res.setHeader("Cache-Control", "private, no-store");
+    }
+    if (usesLocalUploads()) {
+      await sendUpload(res, objectPath);
+      return;
+    }
     const objectFile =
       await objectStorageService.getObjectEntityFile(objectPath);
 
@@ -119,6 +153,10 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
       res.end();
     }
   } catch (error) {
+    if (error instanceof HttpError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
     if (error instanceof ObjectNotFoundError) {
       req.log.warn({ err: error }, "Object not found");
       res.status(404).json({ error: "Object not found" });

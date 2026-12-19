@@ -25,4 +25,6 @@ export interface BranchPaymentConfig {
   qrCodeValue?: string | null;
   /** @nullable */
   qrInstructions?: string | null;
+  /** @nullable */
+  qrImageUrl?: string | null;
 }

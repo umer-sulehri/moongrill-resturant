@@ -114,13 +114,18 @@ router.get("/menu/public", async (req: Request, res: Response) => {
       return;
     }
 
-    const [categories, items, variants, addonGroups, addonOptions, itemAddonLinks, branchSettings] =
+    const [categories, subcategories, items, variants, addonGroups, addonOptions, itemAddonLinks, branchSettings] =
       await Promise.all([
         db
           .select()
           .from(menuCategoriesTable)
           .where(eq(menuCategoriesTable.isPublished, true))
           .orderBy(asc(menuCategoriesTable.sortOrder), asc(menuCategoriesTable.id)),
+        db
+          .select()
+          .from(menuSubcategoriesTable)
+          .where(eq(menuSubcategoriesTable.isPublished, true))
+          .orderBy(asc(menuSubcategoriesTable.sortOrder), asc(menuSubcategoriesTable.id)),
         db
           .select()
           .from(menuItemsTable)
@@ -200,10 +205,7 @@ router.get("/menu/public", async (req: Request, res: Response) => {
       if (!cat) continue;
 
       const bs = branchSettingByItem.get(it.id);
-      // If branch setting exists and is explicitly unavailable, still show or exclude based on branch availability:
-      // Requirements: "display only products enabled for the selected branch"
-      if (bs && !bs.isAvailable) continue;
-
+      // A sold-out dish stays on the menu, marked "Sold out", so guests know it exists.
       const dineInEnabled = bs ? bs.dineInEnabled : true;
       const pickupEnabled = bs ? bs.pickupEnabled : true;
       const deliveryEnabled = bs ? bs.deliveryEnabled : true;
@@ -230,6 +232,7 @@ router.get("/menu/public", async (req: Request, res: Response) => {
       customerItems.push({
         id: it.id,
         categoryId: it.categoryId,
+        subcategoryId: it.subcategoryId,
         categoryName: cat.name,
         name: it.name,
         slug: it.slug,
@@ -262,6 +265,7 @@ router.get("/menu/public", async (req: Request, res: Response) => {
     res.json({
       branch,
       categories,
+      subcategories,
       items: customerItems,
     });
   } catch (err) {
