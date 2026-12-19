@@ -54,6 +54,9 @@ const RULES: Rule[] = [
   ["PUT", /^\/storage\/local\/[^/]+$/, "public"], // needs a signed, short-lived link
   ["GET", /^\/storage\//, "public"], // receipts are checked in the route
 
+  // Desktop app installers
+  ["GET", /^\/desktop(\/download\/(windows|mac))?$/, "super"],
+
   // Branches, roles
   ["POST", /^\/branches$/, "super"],
   ["PATCH", /^\/branches\/\d+$/, ["branches.manage"]],

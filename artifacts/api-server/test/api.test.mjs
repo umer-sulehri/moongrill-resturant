@@ -51,7 +51,7 @@ before(async () => {
   uploads = await mkdtemp(path.join(tmpdir(), "mg-uploads-"));
   await client.connect();
   server = spawn("node", ["dist/index.mjs"], {
-    env: { ...process.env, DATABASE_URL: url, API_PORT: String(PORT), UPLOAD_DIR: uploads, LOG_LEVEL: "silent", SESSION_SECRET: "t".repeat(40), NODE_ENV: "test" },
+    env: { ...process.env, DATABASE_URL: url, API_PORT: String(PORT), UPLOAD_DIR: uploads, DESKTOP_DIR: uploads, LOG_LEVEL: "silent", SESSION_SECRET: "t".repeat(40), NODE_ENV: "test" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   for (let i = 0; i < 80; i++) {
@@ -484,6 +484,77 @@ test("the photo of a supplier's bill is private, and only an uploaded file is ac
   assert.deepEqual([await see(), await see("cashier1"), await see("stock1")], [403, 403, 200]);
   const saved = (await api("GET", "/purchasing", undefined, "stock1")).body.purchaseOrders.find((p) => p.id === po.id);
   assert.deepEqual([saved.receiptUrl, saved.collectorName], [link.objectPath, "Ali"]);
+});
+
+const APP = "Mozilla/5.0 Electron MoonGrillDesktop/1.0.0";
+const call = async (method, route, { body, cookie, agent = "browser" } = {}) => {
+  const res = await fetch(BASE + route, { method, headers: { "Content-Type": "application/json", "User-Agent": agent, ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+  return { status: res.status, body: await res.json().catch(() => null), cookie: res.headers.get("set-cookie")?.split(";")[0] };
+};
+const roleId = async (slug) => (await q("select id from roles where slug = $1", [slug]))[0].id;
+
+test("the Home page shows branch staff only their own branch's sales", async () => {
+  const seen = async (who) => (await api("GET", "/admin/dashboard", undefined, who)).body.revenueByBranch.map((b) => b.branchId);
+  assert.deepEqual(await seen("owner1"), [branches[0].id]);
+  assert.deepEqual((await seen("super")).sort(), branches.map((b) => b.id).sort());
+});
+
+test("desktop logins are separate, and only the Super Admin controls them", async () => {
+  const person = { username: `till_${run}`, fullName: "Till", password: PASSWORD, roleId: await roleId("cashier"), branchId: branches[0].id, app: "desktop" };
+  assert.equal((await api("POST", "/auth/users", person, "owner1")).status, 403);
+  assert.equal((await api("GET", "/auth/users?app=desktop", undefined, "owner1")).status, 403);
+  assert.equal((await api("POST", "/auth/users", { ...person, roleId: await roleId("super-admin") }, "super")).status, 403);
+  assert.equal((await api("POST", "/auth/users", { ...person, branchId: null }, "super")).status, 400);
+  const made = await api("POST", "/auth/users", person, "super");
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal((await api("POST", "/auth/users", person, "super")).status, 409);
+  assert.equal((await api("PATCH", `/auth/users/${made.body.id}`, { password: "another-one-9" }, "owner1")).status, 403);
+  const names = async (route) => (await api("GET", route, undefined, "super")).body.map((u) => u.username);
+  assert.ok(!(await names("/auth/users")).includes(person.username));
+  assert.ok((await names("/auth/users?app=desktop")).includes(person.username));
+
+  const signIn = (username, agent) => call("POST", "/auth/login", { body: { username, password: PASSWORD }, agent });
+  assert.equal((await signIn(person.username)).status, 403);
+  assert.equal((await signIn(`cashier1_${run}`, APP)).status, 403);
+  const { cookie, status } = await signIn(person.username, APP);
+  assert.equal(status, 200);
+  assert.equal((await call("GET", "/orders", { cookie, agent: APP })).status, 200);
+  assert.equal((await call("GET", "/finance", { cookie, agent: APP })).status, 403);
+  assert.equal((await call("GET", "/orders", { cookie })).status, 401, "a desktop login does not work in a browser");
+  assert.equal((await call("GET", "/orders", { cookie: cookies.cashier1, agent: APP })).status, 401, "a website login does not work in the app");
+  assert.ok((await api("GET", "/auth/users?app=desktop", undefined, "super")).body.find((u) => u.username === person.username).lastLoginAt);
+
+  assert.equal((await api("PATCH", `/auth/users/${made.body.id}`, { isActive: false }, "super")).status, 200);
+  assert.equal((await call("GET", "/orders", { cookie, agent: APP })).status, 401, "switched off means signed out");
+  assert.equal((await signIn(person.username, APP)).status, 401);
+});
+
+test("the Super Admin can sign in as any job, with only that job's rights, and go back", async () => {
+  const asCashier = { roleId: await roleId("cashier"), branchId: branches[0].id };
+  for (const who of ["owner1", "cashier1", undefined]) assert.equal((await api("POST", "/auth/act-as", asCashier, who)).status, 403);
+  assert.equal((await api("POST", "/auth/act-as", { roleId: asCashier.roleId }, "super")).status, 400);
+  assert.equal((await api("POST", "/auth/act-as", { ...asCashier, roleId: await roleId("super-admin") }, "super")).status, 400);
+  for (const { id, slug } of (await q("select id, slug from roles where slug <> 'super-admin'"))) {
+    const { cookie } = await call("POST", "/auth/act-as", { body: { roleId: id, branchId: branches[1].id }, cookie: cookies.super });
+    const { user } = (await call("GET", "/auth/me", { cookie })).body;
+    assert.deepEqual([user.roleSlug, user.branchId, user.actingAs, user.canAccessAllBranches], [slug, branches[1].id, true, false]);
+  }
+  const { cookie } = await call("POST", "/auth/act-as", { body: asCashier, cookie: cookies.super });
+  const status = async (route, c = cookie) => (await call("GET", route, { cookie: c })).status;
+  assert.deepEqual([await status("/orders"), await status("/finance"), await status("/desktop"), await status("/auth/users")], [200, 403, 403, 403]);
+  assert.match((await call("GET", "/auth/me", { cookie })).body.user.fullName, /\(as Cashier\)$/);
+  const back = await call("POST", "/auth/act-as", { body: { roleId: null }, cookie });
+  assert.deepEqual([await status("/finance", back.cookie), (await call("GET", "/auth/me", { cookie: back.cookie })).body.user.actingAs], [200, false]);
+});
+
+test("only the Super Admin can download the desktop app", async () => {
+  for (const p of ["/desktop", "/desktop/download/windows"]) {
+    assert.equal((await api("GET", p)).status, 401);
+    assert.equal((await api("GET", p, undefined, "owner1")).status, 403);
+  }
+  const info = await api("GET", "/desktop", undefined, "super");
+  assert.deepEqual(info.body.files.map((f) => f.platform), ["windows", "mac"]);
+  assert.equal((await api("GET", "/desktop/download/linux", undefined, "super")).status, 403);
 });
 
 test("stores and categories: same names refused, full ones not removed, other branches closed", async () => {

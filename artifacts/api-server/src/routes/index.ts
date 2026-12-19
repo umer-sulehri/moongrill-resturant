@@ -14,6 +14,7 @@ import authRouter from "./auth";
 import billingRouter from "./billing";
 import deliveryRouter from "./delivery";
 import floorRouter from "./floor";
+import desktopRouter from "./desktop";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use(authRouter);
 router.use(billingRouter);
 router.use(deliveryRouter);
 router.use(floorRouter);
+router.use(desktopRouter);
 
 export default router;

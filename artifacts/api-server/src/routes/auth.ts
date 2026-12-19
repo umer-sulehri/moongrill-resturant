@@ -1,12 +1,13 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { z } from "zod/v4";
-import { db, rolesTable, staffUsersTable } from "@workspace/db";
+import { branchesTable, db, rolesTable, staffUsersTable } from "@workspace/db";
 import {
   clearSessionCookie,
   describeStaff,
   hashPassword,
   isPublishedPassword,
+  requestApp,
   setSessionCookie,
   verifyPassword,
 } from "../lib/session";
@@ -32,12 +33,17 @@ const Password = z
 async function roleProblem(
   actor: { canAccessAllBranches: boolean },
   roleId: number,
+  app = "web",
 ): Promise<string | null> {
+  if (app === "desktop" && !actor.canAccessAllBranches)
+    return "Only a Super Admin can manage desktop logins.";
   const [role] = await db
     .select()
     .from(rolesTable)
     .where(eq(rolesTable.id, roleId));
   if (!role) return "That role does not exist.";
+  if (app === "desktop" && role.slug === "super-admin")
+    return "The Super Admin works on the website. Choose another job for the desktop app.";
   if (
     !actor.canAccessAllBranches &&
     ["super-admin", "owner"].includes(role.slug)
@@ -92,6 +98,15 @@ router.post("/auth/login", async (req: Request, res: Response) => {
       return;
     }
     failedLogins.clear(attemptKey);
+    if (user.app !== requestApp(req)) {
+      res.status(403).json({
+        error:
+          user.app === "desktop"
+            ? "This login works only in the desktop app."
+            : "This login works only on the website. Ask the Super Admin for a desktop login.",
+      });
+      return;
+    }
 
     const [role] = await db
       .select()
@@ -102,6 +117,10 @@ router.post("/auth/login", async (req: Request, res: Response) => {
       return;
     }
 
+    await db
+      .update(staffUsersTable)
+      .set({ lastLoginAt: new Date() })
+      .where(eq(staffUsersTable.id, user.id));
     setSessionCookie(res, user);
     res.json({ authenticated: true, user: describeStaff(user, role) });
   } catch (err) {
@@ -129,6 +148,59 @@ router.post("/auth/logout", (_req: Request, res: Response) => {
   res.json({ loggedOut: true });
 });
 
+const ActAsSchema = z.object({
+  roleId: z.number().int().nullable(),
+  branchId: z.number().int().nullable().optional(),
+});
+
+/** Lets a Super Admin sign in as any job in any branch, and go back ({ roleId: null }). */
+router.post("/auth/act-as", async (req: Request, res: Response) => {
+  try {
+    const staff = req.staff;
+    if (!staff || !(staff.canAccessAllBranches || staff.actingAs)) {
+      res
+        .status(403)
+        .json({ error: "Only a Super Admin can sign in as another job." });
+      return;
+    }
+    const parsed = ActAsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Choose a job and a branch." });
+      return;
+    }
+    const { roleId, branchId } = parsed.data;
+    const [user] = await db
+      .select()
+      .from(staffUsersTable)
+      .where(eq(staffUsersTable.id, staff.id));
+    if (roleId === null) {
+      setSessionCookie(res, user);
+      res.json({ ok: true });
+      return;
+    }
+    const [[role], [branch]] = await Promise.all([
+      db.select().from(rolesTable).where(eq(rolesTable.id, roleId)),
+      db
+        .select()
+        .from(branchesTable)
+        .where(eq(branchesTable.id, branchId ?? 0)),
+    ]);
+    if (!role || role.slug === "super-admin" || !branch) {
+      res.status(400).json({ error: "Choose a job and a branch." });
+      return;
+    }
+    setSessionCookie(res, user, { roleId: role.id, branchId: branch.id });
+    req.log.info(
+      { staffId: user.id, role: role.slug, branchId: branch.id },
+      "Super Admin signed in as another job",
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to change job");
+    res.status(500).json({ error: "Could not sign in as this job." });
+  }
+});
+
 // Staff accounts management (Super Admin & Owner only)
 router.get("/auth/users", async (req: Request, res: Response) => {
   try {
@@ -139,8 +211,19 @@ router.get("/auth/users", async (req: Request, res: Response) => {
         .json({ error: "Only Owner or Super Admin can manage staff logins" });
       return;
     }
+    const app = req.query.app === "desktop" ? "desktop" : "web";
+    if (app === "desktop" && !session.canAccessAllBranches) {
+      res
+        .status(403)
+        .json({ error: "Only a Super Admin can manage desktop logins." });
+      return;
+    }
     const [users, roles] = await Promise.all([
-      db.select().from(staffUsersTable).orderBy(asc(staffUsersTable.id)),
+      db
+        .select()
+        .from(staffUsersTable)
+        .where(eq(staffUsersTable.app, app))
+        .orderBy(asc(staffUsersTable.id)),
       db.select().from(rolesTable),
     ]);
     const roleMap = new Map(roles.map((r) => [r.id, r]));
@@ -159,6 +242,7 @@ router.get("/auth/users", async (req: Request, res: Response) => {
         roleSlug: roleMap.get(u.roleId)?.slug ?? "",
         branchId: u.branchId,
         isActive: u.isActive,
+        lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
         createdAt: u.createdAt.toISOString(),
       })),
     );
@@ -169,12 +253,13 @@ router.get("/auth/users", async (req: Request, res: Response) => {
 });
 
 const CreateUserSchema = z.object({
-  username: z.string().min(2),
-  fullName: z.string().min(2),
+  username: z.string().trim().min(2, "Type a username with at least 2 letters."),
+  fullName: z.string().trim().min(2, "Type the name."),
   email: z.string().nullable().optional(),
   password: Password,
   roleId: z.number().int(),
   branchId: z.number().int().nullable().optional(),
+  app: z.enum(["web", "desktop"]).default("web"),
 });
 
 router.post("/auth/users", async (req: Request, res: Response) => {
@@ -193,7 +278,8 @@ router.post("/auth/users", async (req: Request, res: Response) => {
         .json({ error: parsed.error.issues[0]?.message ?? "Invalid user" });
       return;
     }
-    const problem = await roleProblem(session, parsed.data.roleId);
+    const { app } = parsed.data;
+    const problem = await roleProblem(session, parsed.data.roleId, app);
     if (problem) {
       res.status(403).json({ error: problem });
       return;
@@ -201,6 +287,22 @@ router.post("/auth/users", async (req: Request, res: Response) => {
     const assignedBranchId = session.canAccessAllBranches
       ? (parsed.data.branchId ?? null)
       : session.branchId;
+    if (app === "desktop" && !assignedBranchId) {
+      res.status(400).json({ error: "Choose the branch." });
+      return;
+    }
+    const [taken] = await db
+      .select({ app: staffUsersTable.app })
+      .from(staffUsersTable)
+      .where(
+        eq(staffUsersTable.username, parsed.data.username.toLowerCase()),
+      );
+    if (taken) {
+      res.status(409).json({
+        error: `That username is already used for a ${taken.app === "desktop" ? "desktop" : "website"} login. Choose another one.`,
+      });
+      return;
+    }
 
     const [created] = await db
       .insert(staffUsersTable)
@@ -211,6 +313,7 @@ router.post("/auth/users", async (req: Request, res: Response) => {
         passwordHash: hashPassword(parsed.data.password),
         roleId: parsed.data.roleId,
         branchId: assignedBranchId,
+        app,
         isActive: true,
       })
       .returning();
@@ -236,6 +339,8 @@ const UpdateUserSchema = z.object({
   roleId: z.number().int().optional(),
   password: Password.optional(),
   isActive: z.boolean().optional(),
+  /** Desktop logins only. */
+  branchId: z.number().int().optional(),
 });
 
 router.patch("/auth/users/:id", async (req: Request, res: Response) => {
@@ -270,10 +375,10 @@ router.patch("/auth/users/:id", async (req: Request, res: Response) => {
     const problem =
       (target.id === session.id
         ? null
-        : await roleProblem(session, target.roleId)) ??
+        : await roleProblem(session, target.roleId, target.app)) ??
       (parsed.data.roleId === undefined || parsed.data.roleId === target.roleId
         ? null
-        : await roleProblem(session, parsed.data.roleId));
+        : await roleProblem(session, parsed.data.roleId, target.app));
     if (problem) {
       res.status(403).json({ error: problem });
       return;
@@ -293,6 +398,8 @@ router.patch("/auth/users/:id", async (req: Request, res: Response) => {
     }
     const updates: Record<string, unknown> = {};
     if (parsed.data.roleId !== undefined) updates.roleId = parsed.data.roleId;
+    if (parsed.data.branchId !== undefined && target.app === "desktop")
+      updates.branchId = parsed.data.branchId;
     if (parsed.data.password)
       updates.passwordHash = hashPassword(parsed.data.password);
     if (parsed.data.isActive !== undefined)

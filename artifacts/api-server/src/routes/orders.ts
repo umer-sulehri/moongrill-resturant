@@ -1004,8 +1004,11 @@ router.get("/admin/dashboard", async (req: Request, res: Response) => {
         ? Math.round(paid.reduce((sum, o) => sum + o.grandTotal, 0) / paid.length)
         : 0;
 
-    // Revenue by branch
-    const revenueByBranch = branches.map((b) => {
+    // Revenue by branch. Only the Super Admin may see the other branch.
+    const visibleBranches = req.staff?.canAccessAllBranches
+      ? branches
+      : branches.filter((b) => b.id === req.staff?.branchId);
+    const revenueByBranch = visibleBranches.map((b) => {
       const bOrders = allOrders.filter(
         (o) =>
           o.branchId === b.id &&

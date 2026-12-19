@@ -306,6 +306,9 @@ export const staffUsersTable = pgTable("staff_users", {
     .references(() => rolesTable.id, { onDelete: "restrict" }),
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
   isActive: boolean("is_active").notNull().default(true),
+  /** Where this login works: "web" (browser) or "desktop" (desktop app). Never both. */
+  app: text("app").notNull().default("web"),
+  lastLoginAt: timestamp("last_login_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -61,15 +61,26 @@ const sign = (payload: string) =>
 const passwordVersion = (passwordHash: string) =>
   sha(passwordHash).slice(0, 16);
 
+/** The job a Super Admin has signed in as. */
+type ActAs = { roleId: number; branchId: number };
+
+/** The desktop app adds its name to every request; a browser does not. */
+export const requestApp = (req: Request) =>
+  /MoonGrillDesktop\//.test(req.headers["user-agent"] ?? "")
+    ? "desktop"
+    : "web";
+
 export function setSessionCookie(
   res: Response,
   user: { id: number; passwordHash: string },
+  as?: ActAs,
 ) {
   const payload = Buffer.from(
     JSON.stringify({
       uid: user.id,
       iat: Date.now(),
       v: passwordVersion(user.passwordHash),
+      as,
     }),
   ).toString("base64url");
   res.cookie(COOKIE_NAME, `${payload}.${sign(payload)}`, {
@@ -84,7 +95,9 @@ export function setSessionCookie(
 export const clearSessionCookie = (res: Response) =>
   res.clearCookie(COOKIE_NAME, { path: "/" });
 
-function readToken(req: Request): { uid: number; v: string } | null {
+function readToken(
+  req: Request,
+): { uid: number; v: string; as?: ActAs } | null {
   const raw = (req.headers.cookie ?? "")
     .split(";")
     .map((p) => p.trim())
@@ -107,7 +120,7 @@ function readToken(req: Request): { uid: number; v: string } | null {
       Date.now() - p.iat > MAX_AGE_MS
     )
       return null;
-    return { uid: p.uid, v: String(p.v) };
+    return { uid: p.uid, v: String(p.v), as: p.as };
   } catch {
     return null;
   }
@@ -130,6 +143,8 @@ export function describeStaff(user: StaffUser, role: Role) {
     permissions: role.permissions,
     canSwitchRoles: isSuperAdmin || role.slug === "owner",
     canAccessAllBranches: isSuperAdmin,
+    /** A Super Admin who has signed in as another job. They have only that job's rights until they go back. */
+    actingAs: false,
   };
 }
 export type Staff = ReturnType<typeof describeStaff>;
@@ -144,6 +159,26 @@ export async function getStaff(req: Request): Promise<Staff | null> {
     .where(eq(staffUsersTable.id, token.uid));
   if (!row?.user.isActive || passwordVersion(row.user.passwordHash) !== token.v)
     return null;
+  if (row.user.app !== requestApp(req)) return null;
+  if (token.as && row.role.slug === "super-admin") {
+    const [role] = await db
+      .select()
+      .from(rolesTable)
+      .where(eq(rolesTable.id, token.as.roleId));
+    if (!role || role.slug === "super-admin") return null;
+    // The name keeps saying who it really is, so every record they make shows it.
+    return {
+      ...describeStaff(
+        {
+          ...row.user,
+          fullName: `${row.user.fullName} (as ${role.name})`,
+          branchId: token.as.branchId,
+        },
+        role,
+      ),
+      actingAs: true,
+    };
+  }
   return describeStaff(row.user, row.role);
 }
 
