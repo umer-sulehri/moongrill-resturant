@@ -17,6 +17,7 @@ import { useStore } from "@/lib/store";
 import { img, pkr, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { DishImage } from "@/components/dish-image";
 
 function Hero() {
   const { data, isLoading } = useGetHomepageContent();
@@ -78,12 +79,11 @@ function Categories() {
       <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 snap-x">
         {isLoading && [0, 1, 2, 3, 4].map((k) => <Skeleton key={k} className="h-32 sm:h-52 w-32 sm:w-48 shrink-0 rounded-2xl" />)}
         {cats.map((c, k) => {
-          const first = data?.items.find((it) => it.categoryId === c.id);
-          return (
+           return (
             <Link key={c.id} href={`/menu?cat=${c.id}`} data-testid={`link-category-${c.id}`} style={{ animationDelay: `${k * 60}ms` }}
               className="rise group snap-start shrink-0 w-32 sm:w-48">
               <div className="h-28 sm:h-48 rounded-2xl overflow-hidden relative bg-secondary">
-                <img src={img(c.imageUrl ?? first?.imageUrl)} alt={c.name} className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
+                <DishImage url={c.imageUrl} name={c.name} className="h-full w-full transition-transform duration-700 group-hover:scale-110" />
                 <div className="absolute inset-0 bg-gradient-to-t from-[hsl(22_28%_10%/0.7)] via-transparent" />
                 <p className="absolute bottom-2.5 left-3 right-3 font-display text-base sm:text-xl leading-tight text-[hsl(40_60%_98%)]">{c.name}</p>
               </div>
@@ -99,13 +99,14 @@ function Categories() {
 
 function Story() {
   const { data } = useGetHomepageContent();
+  const { branches } = useCurrentBranch();
   const s = data?.settings;
   return (
     <section className="mx-auto max-w-7xl px-4 mt-28 grid lg:grid-cols-2 gap-12 items-center">
       <div className="relative">
         <img src={img(s?.storyImageUrl, "/images/story-dining.jpg")} alt="Dining room" className="rounded-[2rem] w-full h-[460px] object-cover" />
         <div className="absolute -bottom-6 -right-2 sm:-right-6 bg-primary text-primary-foreground rounded-2xl px-6 py-5 shadow-xl">
-          <p className="font-display text-4xl">2</p><p className="text-xs uppercase tracking-widest opacity-80">branches, one recipe book</p>
+          <p className="font-display text-4xl">{branches.length || ""}</p><p className="text-xs uppercase tracking-widest opacity-80">{branches.length === 1 ? "branch" : "branches, one recipe book"}</p>
         </div>
       </div>
       <div>
@@ -151,26 +152,26 @@ function MenuPreview() {
   const { addLine, branchId, setCartOpen } = useStore();
   const { toast } = useToast();
   const [open, setOpen] = useState<CustomerMenuItem | null>(null);
-  const items = (data?.items ?? []).filter((i) => i.isAvailable).sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || Number(b.isPopular) - Number(a.isPopular)).slice(0, 8);
+  const items = (data?.items ?? []).filter((i) => i.isAvailable).sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || Number(!!b.imageUrl) - Number(!!a.imageUrl) || Number(b.isPopular) - Number(a.isPopular)).slice(0, 8);
   return (
     <section className="mx-auto max-w-7xl px-4 mt-10 sm:mt-20">
       <div className="flex items-end justify-between gap-4 mb-5 sm:mb-8">
         <div>
           <p className="text-[11px] sm:text-xs uppercase tracking-[0.28em] text-primary">Order Now · {branch?.name ?? "Moon Grill"}</p>
-          <h2 className="font-display text-2xl sm:text-4xl lg:text-5xl mt-1">Popular dishes</h2>
+          <h2 className="font-display text-2xl sm:text-4xl lg:text-5xl mt-1">House specials</h2>
         </div>
         <Link href="/menu" className="inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-primary hover:gap-2 transition-all">See all <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" /></Link>
       </div>
-      <div className="grid sm:grid-cols-2 gap-3 sm:gap-x-10 sm:gap-y-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-x-10 sm:gap-y-2">
         {isLoading && [0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-20 rounded-xl" />)}
         {items.map((it) => (
-          <button key={it.id} onClick={() => setOpen(it)} data-testid={`button-preview-${it.id}`} className="group flex items-center gap-3.5 text-left p-2.5 sm:p-0 sm:py-4 rounded-xl sm:rounded-none border sm:border-0 sm:border-b sm:border-dashed bg-card sm:bg-transparent">
-            <img src={img(it.imageUrl)} alt="" className="h-16 w-16 rounded-xl sm:rounded-full object-cover ring-2 ring-accent/40 group-hover:ring-primary transition shrink-0" />
+          <button key={it.id} onClick={() => setOpen(it)} data-testid={`button-preview-${it.id}`} className="group w-full min-w-0 flex items-center gap-3.5 text-left p-2.5 sm:p-0 sm:py-4 rounded-xl sm:rounded-none border sm:border-0 sm:border-b sm:border-dashed bg-card sm:bg-transparent">
+            <DishImage url={it.imageUrl} name={it.name} hint={it.categoryName} className="h-16 w-16 rounded-xl sm:rounded-full ring-2 ring-accent/40 group-hover:ring-primary transition shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-display text-lg sm:text-xl truncate group-hover:text-primary transition-colors">{it.name}</span>
                 <span className="hidden sm:inline flex-1 border-b border-dotted border-foreground/25 translate-y-[-4px]" />
-                <span className="font-semibold text-sm sm:text-base text-primary whitespace-nowrap">{pkr(it.variants[0]?.price ?? it.price)}</span>
+                <span className="font-semibold text-sm sm:text-base text-primary whitespace-nowrap">{it.variants.length > 1 && <span className="text-xs font-normal text-muted-foreground">from </span>}{pkr(it.variants.length ? Math.min(...it.variants.map((v) => v.price)) : it.price)}</span>
               </div>
               <p className="text-xs sm:text-sm text-muted-foreground line-clamp-1 mt-0.5">{it.description}</p>
             </div>

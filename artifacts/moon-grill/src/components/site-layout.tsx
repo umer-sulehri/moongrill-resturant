@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { useListBranches, type Branch } from "@workspace/api-client-react";
+import { useGetHomepageContent, useListBranches, type Branch } from "@workspace/api-client-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ShoppingBag, MapPin, Phone, Clock, Menu as MenuIcon, X, Minus, Plus, Trash2, Navigation, LayoutDashboard, ChevronDown, Home as HomeIcon, UtensilsCrossed, Search as TrackIcon, ArrowRight } from "lucide-react";
+import { ShoppingBag, MapPin, Phone, Clock, Menu as MenuIcon, X, Minus, Plus, Trash2, Navigation, MessageCircle, ChevronDown, Home as HomeIcon, UtensilsCrossed, Search as TrackIcon, ArrowRight } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { img, pkr } from "@/lib/format";
+import { pkr } from "@/lib/format";
+import { DishImage } from "@/components/dish-image";
 import { Moon } from "@/components/pill";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +70,7 @@ function BranchPicker() {
             <div className="absolute inset-0 bg-gradient-to-t from-[hsl(22_28%_10%/0.7)] to-transparent" />
             <div className="absolute bottom-6 left-6 right-6 text-[hsl(40_60%_98%)]">
               <Moon className="h-8 w-8 text-accent mb-3" />
-              <p className="font-display text-2xl leading-tight">Two hearths. One fire.</p>
+              <p className="font-display text-2xl leading-tight">{branches?.length === 1 ? "Welcome to our table." : "Same menu, close to you."}</p>
             </div>
           </div>
           <div className="p-6 sm:p-8">
@@ -123,7 +124,7 @@ function CartDrawer() {
           )}
           {cart.map((l) => (
             <div key={l.key} className="flex gap-3 rounded-xl bg-card border p-3 rise" data-testid={`cart-line-${l.key}`}>
-              <img src={img(l.imageUrl)} alt="" className="h-16 w-16 rounded-lg object-cover" />
+              <DishImage url={l.imageUrl} name={l.name} className="h-16 w-16 shrink-0 rounded-lg" />
               <div className="flex-1 min-w-0">
                 <div className="flex justify-between gap-2">
                   <p className="font-medium leading-tight">{l.name}</p>
@@ -166,7 +167,11 @@ const NAV = [
 
 export function SiteLayout({ children }: { children: ReactNode }) {
   const { count, setCartOpen, setBranchPickerOpen } = useStore();
-  const { branch } = useCurrentBranch();
+  const { branch, branches } = useCurrentBranch();
+  const { data: content } = useGetHomepageContent();
+  const site = content?.settings;
+  const brand = site?.restaurantName || "Moon Grill";
+  const whatsapp = site?.whatsappNumber?.replace(/\D/g, "");
   const [loc] = useLocation();
   const [mobile, setMobile] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -184,7 +189,10 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   }, [count]);
   useEffect(() => { setMobile(false); window.scrollTo(0, 0); }, [loc]);
 
-  const year = useMemo(() => new Date().getFullYear(), []);
+  useEffect(() => {
+    const page = NAV.find((n) => n.href !== "/" && loc.startsWith(n.href))?.label ?? { "/checkout": "Checkout" }[loc] ?? (loc.startsWith("/orders") ? "Your order" : "");
+    document.title = page ? `${page} | ${brand}` : `${brand} | Karahi, BBQ, Pizza & Steaks`;
+  }, [loc, brand]);
   const shortBranchName = branch
     ? branch.name.replace(/^Moon Grill(\s+Family Restaurant)?\s*[—–-]\s*/i, "")
     : "Select branch";
@@ -202,7 +210,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
                 <span className="text-white/25 hidden md:inline">|</span>
                 <span className="hidden md:flex items-center gap-1.5 shrink-0"><Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />{branch.openingHours}</span>
               </>
-            ) : <span>Charcoal karahi, prime steaks & Turkish kunafa — Zafarwal & Jassar</span>}
+            ) : <span>{site?.tagline}</span>}
           </div>
           {branch && (
             <span className="shrink-0 inline-flex items-center gap-1.5 font-semibold">
@@ -218,7 +226,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
         <div className="mx-auto max-w-7xl px-3 sm:px-4 h-16 sm:h-[72px] flex items-center justify-between gap-2 sm:gap-4">
           <Link href="/" className="flex items-center gap-2.5 shrink-0" data-testid="link-logo">
             <Moon className="h-10 sm:h-12 w-auto" />
-            <span className="font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-none text-foreground hidden md:inline">Moon Grill</span>
+            <span className="font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-none text-foreground hidden md:inline">{brand}</span>
           </Link>
 
           {/* Mobile Center Branch Name Pill (between logo and cart/menu icons) */}
@@ -264,15 +272,6 @@ export function SiteLayout({ children }: { children: ReactNode }) {
 
             <span className="hidden md:block h-6 w-px bg-border" />
 
-            <Link
-              href="/admin"
-              data-testid="link-admin"
-              title="Staff & Admin Portal"
-              className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-foreground/80 hover:text-primary px-2 py-1.5 rounded-lg hover:bg-muted/60 transition-colors"
-            >
-              <LayoutDashboard className="h-4 w-4" /> Admin
-            </Link>
-
             <button
               onClick={() => setCartOpen(true)}
               data-testid="button-cart"
@@ -309,7 +308,6 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           <div className="lg:hidden border-t bg-background px-4 py-4 space-y-1 rise">
             <button onClick={() => setBranchPickerOpen(true)} className="w-full text-left flex items-center gap-2 rounded-lg border px-3 py-2 text-sm mb-2"><MapPin className="h-4 w-4 text-primary" />{branch?.name ?? "Select branch"}</button>
             {NAV.map((n) => <Link key={n.href} href={n.href} className="block px-3 py-2 rounded-lg hover:bg-secondary">{n.label}</Link>)}
-            <Link href="/admin" className="block px-3 py-2 rounded-lg hover:bg-secondary text-muted-foreground">Admin Portal</Link>
           </div>
         )}
       </header>
@@ -317,8 +315,13 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <footer className="bg-[hsl(38_45%_90%)] border-t mt-24">
         <div className="mx-auto max-w-7xl px-4 py-14 grid gap-10 md:grid-cols-4">
           <div className="md:col-span-2">
-            <div className="flex items-center gap-3"><Moon className="h-14 w-auto" /><span className="font-display text-3xl">Moon Grill</span></div>
-            <p className="mt-3 max-w-md text-sm text-muted-foreground leading-relaxed">Charcoal-fired Pakistani classics and continental grills, served from our kitchens in Zafarwal and Jassar, Narowal since the first coal was lit.</p>
+            <div className="flex items-center gap-3"><Moon className="h-14 w-auto" /><span className="font-display text-3xl">{brand}</span></div>
+            <p className="mt-3 max-w-md text-sm text-muted-foreground leading-relaxed">{site?.footerAbout}</p>
+            <div className="mt-4 flex flex-wrap gap-4 text-sm font-medium text-primary">
+              {whatsapp && <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline"><MessageCircle className="h-4 w-4" />WhatsApp</a>}
+              {site?.facebookUrl && <a href={site.facebookUrl} target="_blank" rel="noreferrer" className="hover:underline">Facebook</a>}
+              {site?.instagramUrl && <a href={site.instagramUrl} target="_blank" rel="noreferrer" className="hover:underline">Instagram</a>}
+            </div>
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.25em] text-primary mb-3">Visit</p>
@@ -329,12 +332,12 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             {branch ? (
               <div className="text-sm space-y-1.5 text-muted-foreground">
                 <p className="text-foreground font-medium">{branch.name}</p>
-                <p>{branch.address}</p><p>{branch.phone}</p><p>{branch.email}</p><p>{branch.openingHours}</p>
+                <p>{branch.address}</p><p><a href={`tel:${branch.phone}`} className="hover:text-primary">{branch.phone}</a></p><p>{branch.email}</p><p>{branch.openingHours}</p>
               </div>
             ) : <p className="text-sm text-muted-foreground">Select a branch to see details.</p>}
           </div>
         </div>
-        <div className="border-t"><div className="mx-auto max-w-7xl px-4 py-5 text-xs text-muted-foreground flex justify-between"><span>© {year} Moon Grill. All rights reserved.</span><span>Zafarwal · Jassar/Narowal</span></div></div>
+        <div className="border-t"><div className="mx-auto max-w-7xl px-4 py-5 text-xs text-muted-foreground flex justify-between"><span>{site?.copyrightText}</span><Link href="/admin" data-testid="link-admin" className="shrink-0 hover:text-primary">Staff login</Link></div></div>
       </footer>
       {/* Mobile Sticky Bottom App Navigation */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur border-t px-2 py-1.5 grid grid-cols-4 gap-1 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">

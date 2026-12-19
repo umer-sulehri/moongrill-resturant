@@ -4,8 +4,9 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Check, Minus, Plus, Clock } from "lucide-react";
-import { img, pkr } from "@/lib/format";
+import { pkr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DishImage } from "@/components/dish-image";
 
 export interface CustomizedLine {
   menuItemId: number;
@@ -118,8 +119,8 @@ export function ItemCustomizer({
           <>
             <div className="overflow-y-auto">
               {!compact && (
-                <div className="relative h-56 sm:h-64">
-                  <img src={img(item.imageUrl)} alt={item.name} className="h-full w-full object-cover" />
+                <div className="relative h-40 sm:h-56">
+                  <DishImage url={item.imageUrl} name={item.name} hint={item.categoryName} className="h-full w-full" />
                   <div className="absolute inset-0 bg-gradient-to-t from-[hsl(22_28%_10%/0.75)] to-transparent" />
                   <div className="absolute bottom-4 left-6 right-6 text-[hsl(40_60%_98%)]">
                     <p className="text-xs uppercase tracking-[0.25em] opacity-80">{item.categoryName}</p>
@@ -142,7 +143,7 @@ export function ItemCustomizer({
 
                 {item.variants.length > 0 && (
                   <section>
-                    <h4 className="text-sm font-semibold mb-2">Portion <span className="text-primary text-xs font-normal ml-1">Required</span></h4>
+                    <h4 className="text-sm font-semibold mb-2">Choose a size <span className="text-primary text-xs font-normal ml-1">Required</span></h4>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {item.variants.filter((v) => v.isAvailable).map((v) => (
                         <button key={v.id} type="button" data-testid={`variant-${v.id}`} onClick={() => setVariantId(v.id)}
