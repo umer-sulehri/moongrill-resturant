@@ -26,13 +26,13 @@ async function main() {
   const target = process.argv[2]?.trim().toLowerCase();
   if (!target) throw new Error("Say whose password to change, for example: pnpm staff-password superadmin");
 
-  if (target === "superadmin") {
-    const [existing] = await db.select().from(staffUsersTable).where(eq(staffUsersTable.username, target));
+  if (target === "superadmin" || target === "--all") {
+    const [existing] = await db.select().from(staffUsersTable).where(eq(staffUsersTable.username, "superadmin"));
     if (!existing) {
       const [role] = await db.select().from(rolesTable).where(eq(rolesTable.slug, "super-admin"));
       if (!role) throw new Error("Start the app and open the website once first, then run this again.");
       await db.insert(staffUsersTable).values({
-        username: target,
+        username: "superadmin",
         fullName: "Super Admin",
         passwordHash: hashPassword(newPassword()),
         roleId: role.id,
