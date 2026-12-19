@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useListBranches } from "@workspace/api-client-react";
+import { BuyTable, CenterTable, LedgerTable } from "@/components/center-stock";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
@@ -7,27 +9,31 @@ import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X, Send, Warehouse } from "lucide-react";
+import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X, Send } from "lucide-react";
 
-const CATEGORIES = ["Meat & Poultry", "Spices & Dry Goods", "Dairy & Cheese", "Produce", "Packaging", "Beverages"];
 const UNITS = ["kg", "g", "litre", "ml", "piece", "pack"];
 
 export default function InventoryPage() {
-  const { scope } = useAdminScope();
+  const { scope: chosen } = useAdminScope();
+  const { data: branches = [] } = useListBranches();
+  const [picked, setPicked] = useState<number | null>(null);
+  // Stock belongs to one branch, so "All branches" shows the first one until another is picked.
+  const scope = chosen ?? picked ?? branches[0]?.id ?? null;
   const { toast } = useToast();
   const { can } = useStaff();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"stock" | "stores" | "movements" | "wastage">("stock");
+  const [tab, setTab] = useState<"stock" | "stores" | "buy" | "movements" | "wastage">("stock");
   const [selectedCat, setSelectedCat] = useState<string>("all");
-  const [stockOutForm, setStockOutForm] = useState({ inventoryItemId: "", toStoreName: "BarbiQ", quantity: "1", reason: "", actor: "Storekeeper" });
+  const [stockOutForm, setStockOutForm] = useState({ inventoryItemId: "", toStoreId: "", quantity: "", reason: "" });
   const [newRawCat, setNewRawCat] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [moveModal, setMoveModal] = useState<{ itemId: number; itemName: string; unit: string; defaultType: string } | null>(null);
+  const [moveModal, setMoveModal] = useState<{ itemId: number; itemName: string; unit: string; defaultType: string; storeId?: number } | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["erp", "inventory", scope],
     queryFn: () => erpApi.getInventory(scope),
+    enabled: scope !== null,
   });
   const { data: purchasing } = useQuery({
     queryKey: ["erp", "purchasing", scope],
@@ -39,7 +45,7 @@ export default function InventoryPage() {
   const [form, setForm] = useState({
     sku: "",
     name: "",
-    category: "Meat & Poultry",
+    category: "Dairy & Milk",
     unit: "kg",
     currentStock: "0",
     minStock: "5",
@@ -76,10 +82,10 @@ export default function InventoryPage() {
       return editingId ? erpApi.updateInventoryItem(editingId, payload) : erpApi.createInventoryItem(payload);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       setShowAdd(false);
       setEditingId(null);
-      setForm({ sku: "", name: "", category: "Meat & Poultry", unit: "kg", currentStock: "0", minStock: "5", reorderQty: "20", unitCost: "0", supplierId: "", expiryDate: "" });
+      setForm({ sku: "", name: "", category: "Dairy & Milk", unit: "kg", currentStock: "0", minStock: "5", reorderQty: "20", unitCost: "0", supplierId: "", expiryDate: "" });
       toast({ title: editingId ? "Ingredient updated" : "Ingredient added to inventory" });
     },
     onError: (e: Error) => toast({ title: "Failed to save item", description: e.message, variant: "destructive" }),
@@ -88,7 +94,7 @@ export default function InventoryPage() {
   const deleteItem = useMutation({
     mutationFn: (id: number) => erpApi.deleteInventoryItem(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       toast({ title: "Ingredient deleted" });
     },
     onError: (e: Error) => toast({ title: "Could not delete", description: e.message, variant: "destructive" }),
@@ -98,6 +104,7 @@ export default function InventoryPage() {
     mutationFn: () =>
       erpApi.recordStockMovement({
         inventoryItemId: moveModal!.itemId,
+        storeId: moveModal!.storeId ?? null,
         movementType: moveForm.movementType,
         quantity: Number(moveForm.quantity),
         reason: moveForm.reason || "Stock adjustment",
@@ -105,8 +112,7 @@ export default function InventoryPage() {
         expiryDate: moveForm.expiryDate || undefined,
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-      qc.invalidateQueries({ queryKey: ["erp", "finance"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       setMoveModal(null);
       toast({ title: "Stock movement recorded" });
     },
@@ -114,8 +120,18 @@ export default function InventoryPage() {
   });
 
   const items = data?.items ?? [];
-  const movements = data?.movements ?? [];
-  const wastageList = movements.filter((m) => m.movementType === "wastage" || m.movementType === "damage");
+  const centers = (data?.stores ?? []).filter((s) => s.storeType !== "main");
+  const categories = Array.from(new Set([...(data?.rawCategories ?? []).map((c) => c.name), ...items.map((i) => i.category)]));
+  const give = useMutation({
+    mutationFn: () => erpApi.giveStock({ toStoreId: Number(stockOutForm.toStoreId), lines: [{ inventoryItemId: Number(stockOutForm.inventoryItemId), quantity: Number(stockOutForm.quantity) }], reason: stockOutForm.reason.trim() || undefined }),
+    onSuccess: () => {
+      toast({ title: `Given to ${centers.find((c) => c.id === Number(stockOutForm.toStoreId))?.name ?? "the center"}` });
+      setStockOutForm({ ...stockOutForm, inventoryItemId: "", quantity: "", reason: "" });
+    },
+    onError: (e: Error) => toast({ title: "Not given", description: e.message, variant: "destructive" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["erp"] }),
+  });
+  const giveItem = items.find((i) => i.id === Number(stockOutForm.inventoryItemId));
   const alerts = data?.alerts;
 
   return (
@@ -131,6 +147,11 @@ export default function InventoryPage() {
         </button>
       }
     >
+      {chosen === null && branches.length > 1 && (
+        <select aria-label="Branch" value={scope ?? ""} onChange={(e) => setPicked(Number(e.target.value))} className="mb-4 h-10 rounded-lg border bg-card px-3 text-sm font-medium">
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+      )}
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="rounded-xl border bg-card p-4">
@@ -165,7 +186,7 @@ export default function InventoryPage() {
             <Trash2 className="h-4 w-4 text-muted-foreground" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold">{rs(alerts?.totalWastageCost ?? 0)}</p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">{wastageList.length} logged incidents</p>
+          <p className="text-[11px] text-muted-foreground mt-0.5">{alerts?.wastageCount ?? 0} logged incidents</p>
         </div>
       </div>
 
@@ -196,13 +217,15 @@ export default function InventoryPage() {
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 mb-4">
         {[
-          { id: "stock", label: `Raw Materials & Ledger (${items.length})` },
-          { id: "stores", label: "Stores & 8 Kitchen Centers (Stock Out)" },
-          { id: "movements", label: `Stock In / Out Ledger (${movements.length})` },
-          { id: "wastage", label: `Wastage & Damage (${wastageList.length})` },
+          { id: "stock", label: `Raw materials (${items.length})` },
+          { id: "stores", label: "Centers" },
+          { id: "buy", label: `What to buy (${(data?.toBuy ?? []).filter((p) => p.buy > 0).length})` },
+          { id: "movements", label: "Ledger" },
+          { id: "wastage", label: "Wastage" },
         ].map((t) => (
           <button
             key={t.id}
+            data-testid={`tab-${t.id}`}
             onClick={() => setTab(t.id as typeof tab)}
             className={`rounded-lg px-3.5 py-2 text-xs font-medium border transition-colors ${
               tab === t.id ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"
@@ -215,127 +238,57 @@ export default function InventoryPage() {
 
       {isLoading ? (
         <div className="p-10 text-center text-muted-foreground">Loading inventory...</div>
+      ) : !data || scope === null ? (
+        <div className="p-10 text-center text-muted-foreground">Could not load the stock.</div>
       ) : tab === "stores" ? (
-        <div className="grid lg:grid-cols-[420px_1fr] gap-5">
-          <Panel title="Stock Out — Issue from Main Store to Center">
-            <div className="p-5 space-y-3 text-xs">
-              <div>
-                <label className="block font-medium mb-1">Raw Material *</label>
-                <select
-                  value={stockOutForm.inventoryItemId}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, inventoryItemId: e.target.value })}
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                >
-                  <option value="">Select raw material...</option>
-                  {items
-                  .filter((it) => selectedCat === "all" || it.category === selectedCat)
-                  .map((it) => (
-                    <option key={it.id} value={it.id}>{it.name} ({it.currentStock} {it.unit} in Main Store)</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Destination Kitchen / Center *</label>
-                <select
-                  value={stockOutForm.toStoreName}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, toStoreName: e.target.value })}
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                >
-                  {((data as unknown as { stores?: Array<{ id: number; name: string; storeType: string }> })?.stores ?? [
-                    { id: 2, name: "BarbiQ", storeType: "kitchen_center" },
-                    { id: 3, name: "Fast Food", storeType: "kitchen_center" },
-                    { id: 4, name: "Chinese", storeType: "kitchen_center" },
-                    { id: 5, name: "Pakistani", storeType: "kitchen_center" },
-                    { id: 6, name: "Tandoor", storeType: "kitchen_center" },
-                    { id: 7, name: "Bar", storeType: "kitchen_center" },
-                    { id: 8, name: "Pakwan Center", storeType: "kitchen_center" },
-                    { id: 9, name: "Continental", storeType: "kitchen_center" },
-                  ])
-                    .filter((s) => s.storeType !== "main")
-                    .map((s) => (
-                      <option key={s.id} value={s.name}>{s.name}</option>
-                    ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+        <div className={can("inventory.manage") ? "grid grid-cols-1 items-start gap-5 xl:grid-cols-[300px_1fr]" : ""}>
+          {can("inventory.manage") && (
+            <Panel title="Give stock to a center">
+              <div className="space-y-3 p-5 text-xs">
                 <div>
-                  <label className="block font-medium mb-1">Quantity *</label>
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={stockOutForm.quantity}
-                    onChange={(e) => setStockOutForm({ ...stockOutForm, quantity: e.target.value })}
-                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                  />
+                  <label htmlFor="give-center" className="block font-medium mb-1">Center</label>
+                  <select id="give-center" data-testid="give-center" value={stockOutForm.toStoreId} onChange={(e) => setStockOutForm({ ...stockOutForm, toStoreId: e.target.value })} className="w-full h-10 rounded-lg border bg-background px-3 text-sm">
+                    <option value="">Choose...</option>
+                    {centers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">Issued By</label>
-                  <input
-                    value={stockOutForm.actor}
-                    onChange={(e) => setStockOutForm({ ...stockOutForm, actor: e.target.value })}
-                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                  />
+                  <label htmlFor="give-item" className="block font-medium mb-1">Raw material</label>
+                  <select id="give-item" data-testid="give-item" value={stockOutForm.inventoryItemId} onChange={(e) => setStockOutForm({ ...stockOutForm, inventoryItemId: e.target.value })} className="w-full h-10 rounded-lg border bg-background px-3 text-sm">
+                    <option value="">Choose...</option>
+                    {categories.map((c) => {
+                      const list = items.filter((i) => i.category === c && i.currentStock > 0);
+                      return list.length ? <optgroup key={c} label={c}>{list.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.currentStock} {i.unit})</option>)}</optgroup> : null;
+                    })}
+                  </select>
                 </div>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Reason / Note</label>
-                <input
-                  value={stockOutForm.reason}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, reason: e.target.value })}
-                  placeholder="e.g. Evening dinner prep"
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                />
-              </div>
-              <button
-                disabled={!stockOutForm.inventoryItemId || Number(stockOutForm.quantity) <= 0}
-                onClick={async () => {
-                  try {
-                    await opsApi.stockOutToCenter({
-                      inventoryItemId: Number(stockOutForm.inventoryItemId),
-                      fromStoreName: "Main Store",
-                      toStoreName: stockOutForm.toStoreName,
-                      quantity: Number(stockOutForm.quantity),
-                      reason: stockOutForm.reason || `Issued to ${stockOutForm.toStoreName}`,
-                      actor: stockOutForm.actor,
-                    });
-                    qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-                    setStockOutForm({ ...stockOutForm, quantity: "1", reason: "" });
-                    toast({ title: `Issued to ${stockOutForm.toStoreName}` });
-                  } catch (e) {
-                    toast({ title: "Stock out failed", description: (e as Error).message, variant: "destructive" });
-                  }
-                }}
-                className="w-full rounded-lg bg-primary text-primary-foreground py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <Send className="h-3.5 w-3.5" /> Issue Stock to {stockOutForm.toStoreName}
-              </button>
-            </div>
-          </Panel>
-          <Panel title="Store & Kitchen Center Balances (Main Store + 8 Centers)">
-            <div className="divide-y">
-              {((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  <Warehouse className="h-8 w-8 mx-auto mb-2 text-muted-foreground/60" />
-                  No stock issued to centers yet. Use the form on the left to issue raw materials to BarbiQ, Fast Food, Chinese, Pakistani, Tandoor, Bar, Pakwan Center, or Continental.
+                <div>
+                  <label htmlFor="give-amount" className="block font-medium mb-1">How much{giveItem ? ` (${giveItem.unit})` : ""}</label>
+                  <input id="give-amount" data-testid="give-amount" type="number" min="0" step="any" value={stockOutForm.quantity} onChange={(e) => setStockOutForm({ ...stockOutForm, quantity: e.target.value })} className="w-full h-10 rounded-lg border bg-background px-3 text-sm" />
+                  {giveItem && Number(stockOutForm.quantity) > giveItem.currentStock && <p className="mt-1 text-rose-700">The store has only {giveItem.currentStock} {giveItem.unit}.</p>}
                 </div>
-              ) : (
-                ((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).map((b) => (
-                  <div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="rounded bg-primary/10 text-primary px-2 py-0.5 font-semibold mr-2">{b.storeName}</span>
-                      <span className="font-medium">{b.inventoryItemName}</span>
-                    </div>
-                    <span className="font-mono font-bold">{b.quantity} {b.unit}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </Panel>
+                <div>
+                  <label htmlFor="give-note" className="block font-medium mb-1">Note</label>
+                  <input id="give-note" value={stockOutForm.reason} onChange={(e) => setStockOutForm({ ...stockOutForm, reason: e.target.value })} placeholder="Optional" className="w-full h-10 rounded-lg border bg-background px-3 text-sm" />
+                </div>
+                <button data-testid="give-save" disabled={give.isPending || !giveItem || !stockOutForm.toStoreId || !(Number(stockOutForm.quantity) > 0) || Number(stockOutForm.quantity) > giveItem.currentStock} onClick={() => give.mutate()} className="w-full rounded-lg bg-primary text-primary-foreground py-2.5 text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  <Send className="h-3.5 w-3.5" /> Give stock
+                </button>
+              </div>
+            </Panel>
+          )}
+          <CenterTable data={data} branchId={scope} canChange={can("inventory.manage")} onWaste={(storeId, itemId) => {
+            const it = items.find((i) => i.id === itemId);
+            if (!it) return;
+            setMoveForm({ movementType: "wastage", quantity: "", reason: "", reference: "", expiryDate: "" });
+            setMoveModal({ itemId, itemName: `${it.name} at ${data.stores.find((s) => s.id === storeId)?.name}`, unit: it.unit, defaultType: "wastage", storeId });
+          }} />
         </div>
+      ) : tab === "buy" ? (
+        <BuyTable data={data} />
       ) : tab === "stock" ? (
         <Panel
-          title="All Raw Materials & Ledger"
+          title="Raw materials in the main store"
           action={
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -344,7 +297,7 @@ export default function InventoryPage() {
                 className="h-8 rounded-md border bg-background px-2 text-xs"
               >
                 <option value="all">All Categories</option>
-                {Array.from(new Set([...CATEGORIES, ...items.map((i) => i.category)])).map((c) => (
+                {categories.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
@@ -359,7 +312,7 @@ export default function InventoryPage() {
                   if (!newRawCat.trim()) return;
                   await opsApi.createRawCategory({ name: newRawCat.trim() });
                   setNewRawCat("");
-                  qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
+                  qc.invalidateQueries({ queryKey: ["erp"] });
                   toast({ title: "Category added" });
                 }}
                 className="h-8 rounded-md border px-2.5 text-xs font-medium hover:bg-muted"
@@ -375,7 +328,8 @@ export default function InventoryPage() {
                 <tr>
                   <th className="px-4 py-3">Ingredient</th>
                   <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Current Stock</th>
+                  <th className="px-4 py-3">In store</th>
+                  <th className="px-4 py-3">In centers</th>
                   <th className="px-4 py-3">Unit Cost</th>
                   <th className="px-4 py-3">Stock Value</th>
                   <th className="px-4 py-3">Expiry</th>
@@ -398,6 +352,11 @@ export default function InventoryPage() {
                         {it.currentStock} {it.unit}
                       </span>
                       <span className="block text-[10px] text-muted-foreground">Min: {it.minStock} {it.unit}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {data.storeBalances.filter((b) => b.inventoryItemId === it.id && b.quantity > 0).map((b) => (
+                        <span key={b.id} className="block whitespace-nowrap">{data.stores.find((s) => s.id === b.storeId)?.name}: <b>{b.quantity}</b></span>
+                      ))}
                     </td>
                     <td className="px-4 py-3 font-mono">{rs(it.unitCost)}</td>
                     <td className="px-4 py-3 font-mono font-medium">{rs(it.stockValue)}</td>
@@ -477,55 +436,7 @@ export default function InventoryPage() {
           </div>
         </Panel>
       ) : (
-        <Panel title={tab === "wastage" ? "Wastage & Damaged Stock Records" : "All Stock Movements (In / Out / Auto-Deducted Sales)"}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-muted/50 text-muted-foreground border-b">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Ingredient</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Quantity</th>
-                  <th className="px-4 py-3">Cost Impact</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">Reason / Actor</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {(tab === "wastage" ? wastageList : movements).map((m) => (
-                  <tr key={m.id} className="hover:bg-muted/30">
-                    <td className="px-4 py-3 font-mono text-muted-foreground">{m.createdAt.slice(0, 10)}</td>
-                    <td className="px-4 py-3 font-medium">{m.inventoryItemName}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          m.movementType === "purchase_receipt"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : m.movementType === "sale_consumption"
-                              ? "bg-blue-100 text-blue-800"
-                              : m.movementType === "wastage" || m.movementType === "damage"
-                                ? "bg-rose-100 text-rose-800"
-                                : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {m.movementType.replace(/_/g, " ")}
-                      </span>
-                    </td>
-                    <td className={`px-4 py-3 font-mono font-semibold ${m.quantity >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {m.quantity > 0 ? `+${m.quantity}` : m.quantity} {m.unit}
-                    </td>
-                    <td className="px-4 py-3 font-mono">{rs(m.totalCost)}</td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">{m.reference ?? "—"}</td>
-                    <td className="px-4 py-3">
-                      <p>{m.reason ?? "—"}</p>
-                      <p className="text-[10px] text-muted-foreground">{m.actor}</p>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+        <LedgerTable key={tab} data={data} branchId={scope} wasteOnly={tab === "wastage"} />
       )}
 
       {/* Add Ingredient Modal */}
@@ -548,7 +459,7 @@ export default function InventoryPage() {
               <div>
                 <label className="block mb-1 font-medium">Category</label>
                 <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  {Array.from(new Set([...CATEGORIES, ...items.map((i) => i.category)])).map((c) => <option key={c} value={c}>{c}</option>)}
+                  {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
               <div>

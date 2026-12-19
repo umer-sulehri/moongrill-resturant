@@ -158,6 +158,7 @@ export interface InventoryResponse {
     expiredCount: number;
     totalValuation: number;
     totalWastageCost: number;
+    wastageCount: number;
   };
 }
 
@@ -223,6 +224,7 @@ export interface PurchasingResponse {
     collectorName: string | null;
     receivingStore: string | null;
     receivedBy: string | null;
+    receiptUrl: string | null;
     invoiceNumber: string | null;
     totalAmount: number;
     paidAmount: number;
@@ -457,6 +459,8 @@ export const erpApi = {
     req("/purchasing/orders", { method: "POST", body: JSON.stringify(body) }),
   receivePurchaseOrder: (id: number, body: Record<string, unknown>) =>
     req(`/purchasing/orders/${id}/receive`, { method: "POST", body: JSON.stringify(body) }),
+  saveBillPhoto: (id: number, receiptUrl: string) =>
+    req(`/purchasing/orders/${id}/bill-photo`, { method: "POST", body: JSON.stringify({ receiptUrl }) }),
   cancelPurchaseOrder: (id: number) => req(`/purchasing/orders/${id}/cancel`, { method: "POST", body: "{}" }),
   recordSupplierPayment: (body: Record<string, unknown>) =>
     req("/purchasing/payments", { method: "POST", body: JSON.stringify(body) }),

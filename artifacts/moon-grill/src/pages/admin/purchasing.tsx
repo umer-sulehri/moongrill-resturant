@@ -6,7 +6,10 @@ import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Truck, CheckCircle2, CreditCard, Trash2, X } from "lucide-react";
+import { Camera, CheckCircle2, CreditCard, FileImage, Plus, Printer, Trash2, Truck, X } from "lucide-react";
+import { PurchaseReceipt } from "@/components/purchase-receipt";
+import { useFileUpload } from "@/lib/upload";
+import { img } from "@/lib/format";
 
 export default function PurchasingPage() {
   const { scope } = useAdminScope();
@@ -16,6 +19,10 @@ export default function PurchasingPage() {
   const [showSupplier, setShowSupplier] = useState(false);
   const [showPO, setShowPO] = useState(false);
   const [payModal, setPayModal] = useState<{ supplierId: number; supplierName: string; poId?: number; outstanding: number } | null>(null);
+
+  const [receiptId, setReceiptId] = useState<number | null>(null);
+  const [receiving, setReceiving] = useState<{ id: number; supplierName: string; invoiceNumber: string; receivedBy: string; lines: Array<{ name: string; unit: string; ordered: number; quantity: string; unitCost: string; expiryDate: string }> } | null>(null);
+  const { upload, uploading } = useFileUpload();
 
   const { data, isLoading } = useQuery({
     queryKey: ["erp", "purchasing", scope],
@@ -34,7 +41,7 @@ export default function PurchasingPage() {
     purchaseDate: todayLocal(),
     collectorName: "",
     collectorPhone: "",
-    receivingStore: "Main Store",
+    receivingStore: "",
     invoiceNumber: "",
     notes: "",
     items: [{ inventoryItemId: "", quantity: "10", unitCost: "0", expiryDate: "" }],
@@ -44,7 +51,7 @@ export default function PurchasingPage() {
   const createSupplier = useMutation({
     mutationFn: () => erpApi.createSupplier(supForm),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "purchasing"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       setShowSupplier(false);
       setSupForm({ name: "", category: "Meat & Poultry", contactPerson: "", phone: "", email: "", address: "", paymentTerms: "Net 15" });
       toast({ title: "Supplier added" });
@@ -55,17 +62,22 @@ export default function PurchasingPage() {
   const deleteSupplier = useMutation({
     mutationFn: (id: number) => erpApi.deleteSupplier(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "purchasing"] });
-      toast({ title: "Supplier deleted" });
+      qc.invalidateQueries({ queryKey: ["erp"] });
+      toast({ title: "Supplier removed" });
     },
+    onError: (e: Error) => toast({ title: "Not removed", description: e.message, variant: "destructive" }),
   });
 
   const createPO = useMutation({
     mutationFn: () =>
       erpApi.createPurchaseOrder({
         supplierId: Number(poForm.supplierId),
-        branchId: scope,
+        // With "All branches" chosen, the order belongs to the branch of its first item.
+        branchId: scope ?? invData?.items.find((i) => i.id === Number(poForm.items[0]?.inventoryItemId))?.branchId ?? null,
         expectedDate: poForm.expectedDate || null,
+        collectorName: poForm.collectorName.trim() || null,
+        collectorPhone: poForm.collectorPhone.trim() || null,
+        receivingStoreId: poForm.receivingStore ? Number(poForm.receivingStore) : null,
         invoiceNumber: poForm.invoiceNumber || null,
         notes: poForm.notes || null,
         items: poForm.items
@@ -78,7 +90,7 @@ export default function PurchasingPage() {
           })),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "purchasing"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       setShowPO(false);
       toast({ title: "Purchase Order created" });
     },
@@ -86,13 +98,40 @@ export default function PurchasingPage() {
   });
 
   const receivePO = useMutation({
-    mutationFn: (id: number) => erpApi.receivePurchaseOrder(id),
+    mutationFn: () =>
+      erpApi.receivePurchaseOrder(receiving!.id, {
+        invoiceNumber: receiving!.invoiceNumber,
+        receivedBy: receiving!.receivedBy,
+        lines: receiving!.lines.map((l) => ({ quantity: Number(l.quantity) || 0, unitCost: Number(l.unitCost) || 0, expiryDate: l.expiryDate || null })),
+      }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "purchasing"] });
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-      toast({ title: "Goods received — inventory stock automatically updated" });
+      qc.invalidateQueries({ queryKey: ["erp"] });
+      setReceiptId(receiving!.id);
+      setReceiving(null);
+      toast({ title: "Goods received and added to stock" });
     },
+    onError: (e: Error) => toast({ title: "Not received", description: e.message, variant: "destructive" }),
   });
+  const cancelPO = useMutation({
+    mutationFn: (id: number) => erpApi.cancelPurchaseOrder(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp"] });
+      toast({ title: "Purchase order cancelled" });
+    },
+    onError: (e: Error) => toast({ title: "Not cancelled", description: e.message, variant: "destructive" }),
+  });
+  const addBillPhoto = async (id: number, file?: File) => {
+    if (!file) return;
+    try {
+      await erpApi.saveBillPhoto(id, await upload(file));
+      qc.invalidateQueries({ queryKey: ["erp"] });
+      toast({ title: "Supplier bill saved" });
+    } catch (e) {
+      toast({ title: "Bill not saved", description: (e as Error).message, variant: "destructive" });
+    }
+  };
+  const stores = (invData?.stores ?? []).filter((s) => s.storeType !== "kitchen_center");
+  const receiptPo = data?.purchaseOrders.find((p) => p.id === receiptId);
 
   const recordPayment = useMutation({
     mutationFn: () =>
@@ -105,8 +144,7 @@ export default function PurchasingPage() {
         notes: payForm.notes || null,
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "purchasing"] });
-      qc.invalidateQueries({ queryKey: ["erp", "finance"] });
+      qc.invalidateQueries({ queryKey: ["erp"] });
       setPayModal(null);
       toast({ title: "Supplier payment recorded & synced to Finance" });
     },
@@ -205,8 +243,8 @@ export default function PurchasingPage() {
                 {(data?.purchaseOrders ?? [])
                   .filter((po) => {
                     const today = todayLocal();
-                    if (poFilter === "today") return po.createdAt.slice(0, 10) === today;
-                    if (poFilter === "upcoming") return po.status !== "received";
+                    if (poFilter === "today") return new Date(po.createdAt).toLocaleDateString("sv-SE") === today;
+                    if (poFilter === "upcoming") return po.status === "sent";
                     return true;
                   })
                   .map((po) => (
@@ -214,21 +252,20 @@ export default function PurchasingPage() {
                     <td className="px-4 py-3">
                       <p className="font-mono font-semibold">{po.poNumber}</p>
                       <p className="text-[11px] text-muted-foreground">{po.invoiceNumber ?? "No invoice yet"}</p>
-                      {(po as typeof po & { collectorName?: string }).collectorName && (
-                        <p className="text-[10px] text-primary">Collector: {(po as typeof po & { collectorName?: string }).collectorName}</p>
-                      )}
+                      {po.collectorName && <p className="text-[10px] text-primary">Collector: {po.collectorName}</p>}
                     </td>
                     <td className="px-4 py-3 font-medium">{po.supplierName}</td>
                     <td className="px-4 py-3">
                       {po.items.map((l, idx) => (
                         <div key={idx} className="text-[11px]">
-                          {l.quantity} {l.unit} {l.inventoryItemName}
+                          {l.receivedQuantity ?? l.quantity} {l.unit} {l.inventoryItemName}
+                          {l.receivedQuantity !== undefined && l.receivedQuantity !== l.quantity && <span className="text-amber-700"> (ordered {l.quantity})</span>}
                         </div>
                       ))}
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${po.status === "received" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                        {po.status}
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${po.status === "received" ? "bg-emerald-100 text-emerald-800" : po.status === "cancelled" ? "bg-muted text-muted-foreground" : "bg-amber-100 text-amber-800"}`}>
+                        {po.status === "sent" ? "on the way" : po.status}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold">{rs(po.totalAmount)}</td>
@@ -237,16 +274,31 @@ export default function PurchasingPage() {
                       {po.outstandingAmount > 0 && <span className="block text-rose-700">Due: {rs(po.outstandingAmount)}</span>}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex gap-1.5">
-                        {po.status !== "received" && (
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        <button onClick={() => setReceiptId(po.id)} data-testid={`po-receipt-${po.id}`} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium hover:border-primary hover:text-primary">
+                          <Printer className="h-3 w-3" /> Receipt
+                        </button>
+                        {po.receiptUrl && (
+                          <a href={img(po.receiptUrl)} target="_blank" rel="noreferrer" data-testid={`po-bill-${po.id}`} className="inline-flex items-center gap-1 rounded-md border border-emerald-300 px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50">
+                            <FileImage className="h-3 w-3" /> See bill
+                          </a>
+                        )}
+                        {po.status !== "cancelled" && (
+                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium hover:border-primary hover:text-primary">
+                            <Camera className="h-3 w-3" /> {uploading ? "Saving..." : po.receiptUrl ? "Change bill" : "Add bill photo"}
+                            <input type="file" accept="image/*,application/pdf" className="hidden" disabled={uploading} data-testid={`po-photo-${po.id}`} onChange={(e) => { void addBillPhoto(po.id, e.target.files?.[0]); e.target.value = ""; }} />
+                          </label>
+                        )}
+                        {po.status === "sent" && (
                           <button
-                            onClick={() => receivePO.mutate(po.id)}
+                            data-testid={`po-receive-${po.id}`}
+                            onClick={() => setReceiving({ id: po.id, supplierName: po.supplierName, invoiceNumber: po.invoiceNumber ?? "", receivedBy: "", lines: po.items.map((l) => ({ name: l.inventoryItemName, unit: l.unit, ordered: l.quantity, quantity: String(l.quantity), unitCost: String(l.unitCost), expiryDate: l.expiryDate ?? "" })) })}
                             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-medium hover:bg-emerald-700"
                           >
                             <CheckCircle2 className="h-3 w-3" /> Receive Stock
                           </button>
                         )}
-                        {po.outstandingAmount > 0 && (
+                        {po.outstandingAmount > 0 && po.status !== "cancelled" && (
                           <button
                             onClick={() => {
                               setPayForm({ amount: String(po.outstandingAmount), paymentMethod: "bank", reference: "", notes: "" });
@@ -256,6 +308,9 @@ export default function PurchasingPage() {
                           >
                             <CreditCard className="h-3 w-3" /> Pay
                           </button>
+                        )}
+                        {po.status === "sent" && po.paidAmount === 0 && (
+                          <button onClick={() => confirm(`Cancel ${po.poNumber}?`) && cancelPO.mutate(po.id)} className="rounded-md border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50">Cancel</button>
                         )}
                       </div>
                     </td>
@@ -398,7 +453,10 @@ export default function PurchasingPage() {
                 </div>
                 <div>
                   <label className="block mb-1 font-medium">Receiving Store</label>
-                  <input value={poForm.receivingStore} onChange={(e) => setPoForm({ ...poForm, receivingStore: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+                  <select value={poForm.receivingStore} onChange={(e) => setPoForm({ ...poForm, receivingStore: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+                    <option value="">Main Store</option>
+                    {stores.filter((s) => s.storeType === "store").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
                 </div>
                 <div>
                   <label className="block mb-1 font-medium">Expected Delivery</label>
@@ -447,6 +505,49 @@ export default function PurchasingPage() {
               <button disabled={!poForm.supplierId || createPO.isPending} onClick={() => createPO.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
                 Create Purchase Order
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {receiptPo && <PurchaseReceipt po={receiptPo} supplier={data?.suppliers.find((s) => s.id === receiptPo.supplierId)} payments={data?.payments ?? []} onClose={() => setReceiptId(null)} />}
+
+      {/* Receive Goods Modal */}
+      {receiving && (
+        <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
+          <div className="bg-card rounded-2xl border max-w-2xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-display text-2xl">Receive from {receiving.supplierName}</h3>
+              <button aria-label="Close" onClick={() => setReceiving(null)}><X className="h-5 w-5" /></button>
+            </div>
+            <p className="mb-4 text-xs text-muted-foreground">Type what really came. Only this amount goes into stock.</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b text-muted-foreground"><tr><th className="py-2 pr-2">Item</th><th className="p-2">Ordered</th><th className="p-2">Received</th><th className="p-2">Unit Rs</th><th className="p-2">Expiry</th></tr></thead>
+                <tbody className="divide-y">
+                  {receiving.lines.map((l, i) => {
+                    const set = (v: Partial<typeof l>) => setReceiving({ ...receiving, lines: receiving.lines.map((x, j) => (j === i ? { ...x, ...v } : x)) });
+                    return (
+                      <tr key={i}>
+                        <td className="py-2 pr-2 font-medium">{l.name}</td>
+                        <td className="p-2 font-mono">{l.ordered} {l.unit}</td>
+                        <td className="p-2"><input type="number" min={0} aria-label={`${l.name} received`} data-testid={`receive-${i}`} value={l.quantity} onChange={(e) => set({ quantity: e.target.value })} className="w-20 rounded-lg border bg-background px-2 py-2" /></td>
+                        <td className="p-2"><input type="number" min={0} aria-label={`${l.name} price`} value={l.unitCost} onChange={(e) => set({ unitCost: e.target.value })} className="w-20 rounded-lg border bg-background px-2 py-2" /></td>
+                        <td className="p-2"><input type="date" aria-label={`${l.name} expiry`} value={l.expiryDate} onChange={(e) => set({ expiryDate: e.target.value })} className="rounded-lg border bg-background px-2 py-2" /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+              <label><span className="block mb-1 font-medium">Received by</span><input value={receiving.receivedBy} onChange={(e) => setReceiving({ ...receiving, receivedBy: e.target.value })} placeholder="Optional" className="w-full rounded-lg border px-3 py-2 bg-background" /></label>
+              <label><span className="block mb-1 font-medium">Supplier bill number</span><input value={receiving.invoiceNumber} onChange={(e) => setReceiving({ ...receiving, invoiceNumber: e.target.value })} placeholder="Optional" className="w-full rounded-lg border px-3 py-2 bg-background" /></label>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <p className="mr-auto text-sm font-semibold">Total {rs(receiving.lines.reduce((n, l) => n + Math.round((Number(l.quantity) || 0) * (Number(l.unitCost) || 0)), 0))}</p>
+              <button onClick={() => setReceiving(null)} className="rounded-lg border px-4 py-2 text-xs">Close</button>
+              <button data-testid="receive-save" disabled={receivePO.isPending || !receiving.lines.some((l) => Number(l.quantity) > 0)} onClick={() => receivePO.mutate()} className="rounded-lg bg-emerald-600 text-white px-4 py-2 text-xs font-medium disabled:opacity-50">Add to stock</button>
             </div>
           </div>
         </div>
