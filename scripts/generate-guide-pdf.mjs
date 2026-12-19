@@ -325,63 +325,63 @@ const html = `<!DOCTYPE html>
     <tr>
       <td><strong>Super Admin</strong></td>
       <td><span class="mono">superadmin</span></td>
-      <td><span class="mono">Super@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-full">Both Branches + Switch Any Role</span></td>
       <td>All 15 modules across Zafarwal &amp; Jassar, Role Manager, All Staff Logins</td>
     </tr>
     <tr>
       <td><strong>Owner — Zafarwal Branch</strong></td>
       <td><span class="mono">owner_zafarwal</span></td>
-      <td><span class="mono">Zafarwal@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-full">Zafarwal Only + Switch Any Role</span></td>
       <td>All 15 modules locked strictly to Moon Grill — Zafarwal</td>
     </tr>
     <tr>
       <td><strong>Owner — Jassar/Narowal Branch</strong></td>
       <td><span class="mono">owner_jassar</span></td>
-      <td><span class="mono">Jassar@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-full">Jassar Only + Switch Any Role</span></td>
       <td>All 15 modules locked strictly to Moon Grill — Jassar/Narowal</td>
     </tr>
     <tr>
       <td><strong>Restaurant Manager</strong></td>
       <td><span class="mono">manager</span></td>
-      <td><span class="mono">Manager@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Dashboard, Orders, Billing, POS, Kitchen, Floor/Bookings, Inventory, Recipes, Purchasing, HR, Menu, CMS</td>
     </tr>
     <tr>
       <td><strong>Cashier</strong></td>
       <td><span class="mono">cashier</span></td>
-      <td><span class="mono">Cashier@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Dashboard, Orders, Payment Verification, Order Billing, POS Terminal, Floor &amp; Bookings</td>
     </tr>
     <tr>
       <td><strong>Chef / Kitchen Staff</strong></td>
       <td><span class="mono">chef</span></td>
-      <td><span class="mono">Chef@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Kitchen Display (KDS), Recipes &amp; Dish Costing, Inventory (View stock levels)</td>
     </tr>
     <tr>
       <td><strong>Inventory &amp; Purchase Mgr</strong></td>
       <td><span class="mono">inventory</span></td>
-      <td><span class="mono">Inventory@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Dashboard, Inventory &amp; Stock, Recipes, Suppliers &amp; Purchase Orders</td>
     </tr>
     <tr>
       <td><strong>HR &amp; Payroll Manager</strong></td>
       <td><span class="mono">hr</span></td>
-      <td><span class="mono">Hr@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Dashboard, Employees, Attendance, Leaves, Monthly Payroll &amp; Salary Slips</td>
     </tr>
     <tr>
       <td><strong>Accountant</strong></td>
       <td><span class="mono">accountant</span></td>
-      <td><span class="mono">Account@2026</span></td>
+      <td>Set by your Super Admin</td>
       <td><span class="badge badge-scoped">Own Modules Only</span></td>
       <td>Dashboard, Orders (View), Payment Verification, Finance, Accounts &amp; P&amp;L</td>
     </tr>

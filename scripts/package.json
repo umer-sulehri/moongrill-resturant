@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "import-menu": "tsx ./src/import-menu.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "import-menu": "tsx --env-file-if-exists=../.env ./src/import-menu.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "staff-password": "tsx --env-file-if-exists=../.env ./src/staff-password.ts"
   },
   "devDependencies": {
     "@types/node": "catalog:",

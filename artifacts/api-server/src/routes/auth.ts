@@ -1,156 +1,53 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import crypto from "node:crypto";
 import { eq, asc } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, rolesTable, staffUsersTable } from "@workspace/db";
-import { ensureErpSeeded } from "../lib/seedErp";
+import {
+  clearSessionCookie,
+  describeStaff,
+  hashPassword,
+  isPublishedPassword,
+  setSessionCookie,
+  verifyPassword,
+} from "../lib/session";
+import { Limiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
-
-const COOKIE_NAME = "mg_staff_session";
-
-function getSecret(): string {
-  return process.env.SESSION_SECRET || "moon-grill-rms-dev-session-secret";
-}
-
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${hash}`;
-}
-
-export function verifyPassword(password: string, stored: string): boolean {
-  const [salt, hash] = stored.split(":");
-  if (!salt || !hash) return false;
-  const candidate = crypto.scryptSync(password, salt, 64);
-  const target = Buffer.from(hash, "hex");
-  if (candidate.length !== target.length) return false;
-  return crypto.timingSafeEqual(candidate, target);
-}
-
-function signToken(userId: number): string {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Date.now() })).toString("base64url");
-  const sig = crypto.createHmac("sha256", getSecret()).update(payload).digest("base64url");
-  return `${payload}.${sig}`;
-}
-
-function verifyToken(token: string | undefined): { uid: number } | null {
-  if (!token) return null;
-  const [payload, sig] = token.split(".");
-  if (!payload || !sig) return null;
-  const expected = crypto.createHmac("sha256", getSecret()).update(payload).digest("base64url");
-  if (sig.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return typeof parsed?.uid === "number" ? { uid: parsed.uid } : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseCookies(req: Request): Record<string, string> {
-  const header = req.headers.cookie ?? "";
-  const out: Record<string, string> = {};
-  for (const part of header.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx > 0) {
-      const k = part.slice(0, idx).trim();
-      const v = part.slice(idx + 1).trim();
-      out[k] = decodeURIComponent(v);
-    }
-  }
-  return out;
-}
-
-const DEFAULT_STAFF_ACCOUNTS: Array<{
-  username: string;
-  fullName: string;
-  email: string;
-  password: string;
-  roleSlug: string;
-  branchId: number | null;
-}> = [
-  { username: "superadmin", fullName: "Moon Grill Super Admin", email: "superadmin@moongrill.pk", password: "Super@2026", roleSlug: "super-admin", branchId: null },
-  { username: "owner_zafarwal", fullName: "Owner — Zafarwal Branch", email: "owner.zafarwal@moongrill.pk", password: "Zafarwal@2026", roleSlug: "owner", branchId: 1 },
-  { username: "owner_jassar", fullName: "Owner — Jassar/Narowal Branch", email: "owner.jassar@moongrill.pk", password: "Jassar@2026", roleSlug: "owner", branchId: 2 },
-  { username: "manager", fullName: "Bilal Ahmed (Manager — Zafarwal)", email: "manager@moongrill.pk", password: "Manager@2026", roleSlug: "restaurant-manager", branchId: 1 },
-  { username: "cashier", fullName: "Usman Raza (Cashier — Zafarwal)", email: "cashier@moongrill.pk", password: "Cashier@2026", roleSlug: "cashier", branchId: 1 },
-  { username: "chef", fullName: "Ustad Tariq Mahmood (Head Chef — Zafarwal)", email: "chef@moongrill.pk", password: "Chef@2026", roleSlug: "chef-kitchen", branchId: 1 },
-  { username: "inventory", fullName: "Hamza Javed (Inventory — Zafarwal)", email: "inventory@moongrill.pk", password: "Inventory@2026", roleSlug: "inventory-purchase-manager", branchId: 1 },
-  { username: "hr", fullName: "Sadia Noor (HR — Zafarwal)", email: "hr@moongrill.pk", password: "Hr@2026", roleSlug: "hr-payroll-manager", branchId: 1 },
-  { username: "accountant", fullName: "Faisal Mehmood (Accountant — Zafarwal)", email: "accountant@moongrill.pk", password: "Account@2026", roleSlug: "accountant", branchId: 1 },
-];
-
-let staffSeeded = false;
-async function ensureStaffSeeded() {
-  await ensureErpSeeded();
-  if (staffSeeded) return;
-  // Remove legacy shared "owner" account so only branch-specific owners exist
-  await db.delete(staffUsersTable).where(eq(staffUsersTable.username, "owner"));
-
-  const [roles, existing] = await Promise.all([
-    db.select().from(rolesTable),
-    db.select().from(staffUsersTable),
-  ]);
-  const roleBySlug = new Map(roles.map((r) => [r.slug, r.id]));
-  const existingUsernames = new Set(existing.map((u) => u.username.toLowerCase()));
-
-  for (const acc of DEFAULT_STAFF_ACCOUNTS) {
-    if (existingUsernames.has(acc.username)) continue;
-    const roleId = roleBySlug.get(acc.roleSlug);
-    if (!roleId) continue;
-    await db.insert(staffUsersTable).values({
-      username: acc.username,
-      fullName: acc.fullName,
-      email: acc.email,
-      passwordHash: hashPassword(acc.password),
-      roleId,
-      branchId: acc.branchId,
-      isActive: true,
-    });
-  }
-  staffSeeded = true;
-}
-
-async function resolveSessionUser(req: Request) {
-  await ensureStaffSeeded();
-  const cookies = parseCookies(req);
-  const verified = verifyToken(cookies[COOKIE_NAME]);
-  if (!verified) return null;
-
-  const [user] = await db.select().from(staffUsersTable).where(eq(staffUsersTable.id, verified.uid));
-  if (!user || !user.isActive) return null;
-
-  const [role] = await db.select().from(rolesTable).where(eq(rolesTable.id, user.roleId));
-  if (!role) return null;
-
-  const isSuperAdmin = role.slug === "super-admin";
-  const isSuperOrOwner = isSuperAdmin || role.slug === "owner";
-
-  return {
-    id: user.id,
-    username: user.username,
-    fullName: user.fullName,
-    email: user.email,
-    branchId: isSuperAdmin ? null : user.branchId,
-    roleId: role.id,
-    roleSlug: role.slug,
-    roleName: role.name,
-    permissions: role.permissions,
-    canSwitchRoles: isSuperOrOwner,
-    canAccessAllBranches: isSuperAdmin,
-  };
-}
+const failedLogins = new Limiter(8, 15 * 60 * 1000);
 
 const LoginSchema = z.object({
   username: z.string().min(1),
   password: z.string().min(1),
 });
 
+const Password = z
+  .string()
+  .min(8, "Use at least 8 characters for the password.")
+  .refine(
+    (p) => !isPublishedPassword(p),
+    "That password is public. Please choose another one.",
+  );
+
+/** Owners manage their own branch's staff; only a Super Admin can touch owners and super admins. */
+async function roleProblem(
+  actor: { canAccessAllBranches: boolean },
+  roleId: number,
+): Promise<string | null> {
+  const [role] = await db
+    .select()
+    .from(rolesTable)
+    .where(eq(rolesTable.id, roleId));
+  if (!role) return "That role does not exist.";
+  if (
+    !actor.canAccessAllBranches &&
+    ["super-admin", "owner"].includes(role.slug)
+  )
+    return "Only a Super Admin can give this role.";
+  return null;
+}
+
 router.post("/auth/login", async (req: Request, res: Response) => {
   try {
-    await ensureStaffSeeded();
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Username and password are required" });
@@ -158,44 +55,55 @@ router.post("/auth/login", async (req: Request, res: Response) => {
     }
 
     const uname = parsed.data.username.trim().toLowerCase();
-    const [user] = await db.select().from(staffUsersTable).where(eq(staffUsersTable.username, uname));
-    if (!user || !user.isActive || !verifyPassword(parsed.data.password, user.passwordHash)) {
-      res.status(401).json({ error: "Invalid username or password" });
+    const attemptKey = `${req.ip}:${uname}`;
+    if (failedLogins.isBlocked(attemptKey)) {
+      res
+        .status(429)
+        .json({
+          error:
+            "Too many wrong tries. Please wait 15 minutes, or ask a manager to reset the password.",
+        });
       return;
     }
+    const [user] = await db
+      .select()
+      .from(staffUsersTable)
+      .where(eq(staffUsersTable.username, uname));
+    if (
+      !user ||
+      !user.isActive ||
+      !verifyPassword(parsed.data.password, user.passwordHash)
+    ) {
+      failedLogins.add(attemptKey);
+      res.status(401).json({ error: "Wrong username or password." });
+      return;
+    }
+    if (
+      process.env.NODE_ENV === "production" &&
+      isPublishedPassword(parsed.data.password)
+    ) {
+      res
+        .status(403)
+        .json({
+          error:
+            "This sample password is public. Set a new one with: pnpm staff-password " +
+            uname,
+        });
+      return;
+    }
+    failedLogins.clear(attemptKey);
 
-    const [role] = await db.select().from(rolesTable).where(eq(rolesTable.id, user.roleId));
+    const [role] = await db
+      .select()
+      .from(rolesTable)
+      .where(eq(rolesTable.id, user.roleId));
     if (!role) {
       res.status(500).json({ error: "User role configuration missing" });
       return;
     }
 
-    const token = signToken(user.id);
-    res.cookie(COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
-    const isSuperAdmin = role.slug === "super-admin";
-    const isSuperOrOwner = isSuperAdmin || role.slug === "owner";
-    res.json({
-      authenticated: true,
-      user: {
-        id: user.id,
-        username: user.username,
-        fullName: user.fullName,
-        email: user.email,
-        branchId: isSuperAdmin ? null : user.branchId,
-        roleId: role.id,
-        roleSlug: role.slug,
-        roleName: role.name,
-        permissions: role.permissions,
-        canSwitchRoles: isSuperOrOwner,
-        canAccessAllBranches: isSuperAdmin,
-      },
-    });
+    setSessionCookie(res, user);
+    res.json({ authenticated: true, user: describeStaff(user, role) });
   } catch (err) {
     req.log.error({ err }, "Login error");
     res.status(500).json({ error: "Login failed" });
@@ -204,7 +112,7 @@ router.post("/auth/login", async (req: Request, res: Response) => {
 
 router.get("/auth/me", async (req: Request, res: Response) => {
   try {
-    const user = await resolveSessionUser(req);
+    const user = req.staff;
     if (!user) {
       res.json({ authenticated: false, user: null });
       return;
@@ -217,16 +125,18 @@ router.get("/auth/me", async (req: Request, res: Response) => {
 });
 
 router.post("/auth/logout", (_req: Request, res: Response) => {
-  res.clearCookie(COOKIE_NAME, { path: "/" });
+  clearSessionCookie(res);
   res.json({ loggedOut: true });
 });
 
 // Staff accounts management (Super Admin & Owner only)
 router.get("/auth/users", async (req: Request, res: Response) => {
   try {
-    const session = await resolveSessionUser(req);
+    const session = req.staff;
     if (!session || !session.canSwitchRoles) {
-      res.status(403).json({ error: "Only Owner or Super Admin can manage staff logins" });
+      res
+        .status(403)
+        .json({ error: "Only Owner or Super Admin can manage staff logins" });
       return;
     }
     const [users, roles] = await Promise.all([
@@ -262,25 +172,34 @@ const CreateUserSchema = z.object({
   username: z.string().min(2),
   fullName: z.string().min(2),
   email: z.string().nullable().optional(),
-  password: z.string().min(4),
+  password: Password,
   roleId: z.number().int(),
   branchId: z.number().int().nullable().optional(),
 });
 
 router.post("/auth/users", async (req: Request, res: Response) => {
   try {
-    const session = await resolveSessionUser(req);
+    const session = req.staff;
     if (!session || !session.canSwitchRoles) {
-      res.status(403).json({ error: "Only Owner or Super Admin can create staff logins" });
+      res
+        .status(403)
+        .json({ error: "Only Owner or Super Admin can create staff logins" });
       return;
     }
     const parsed = CreateUserSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid user" });
+      res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message ?? "Invalid user" });
+      return;
+    }
+    const problem = await roleProblem(session, parsed.data.roleId);
+    if (problem) {
+      res.status(403).json({ error: problem });
       return;
     }
     const assignedBranchId = session.canAccessAllBranches
-      ? parsed.data.branchId ?? null
+      ? (parsed.data.branchId ?? null)
       : session.branchId;
 
     const [created] = await db
@@ -305,40 +224,97 @@ router.post("/auth/users", async (req: Request, res: Response) => {
     });
   } catch (err) {
     req.log.error({ err }, "Failed to create staff user");
-    res.status(500).json({ error: "Failed to create staff user (username may already exist)" });
+    res
+      .status(500)
+      .json({
+        error: "Failed to create staff user (username may already exist)",
+      });
   }
 });
 
 const UpdateUserSchema = z.object({
   roleId: z.number().int().optional(),
-  password: z.string().min(4).optional(),
+  password: Password.optional(),
   isActive: z.boolean().optional(),
 });
 
 router.patch("/auth/users/:id", async (req: Request, res: Response) => {
   try {
-    const session = await resolveSessionUser(req);
+    const session = req.staff;
     if (!session || !session.canSwitchRoles) {
-      res.status(403).json({ error: "Only Owner or Super Admin can update staff logins" });
+      res
+        .status(403)
+        .json({ error: "Only Owner or Super Admin can update staff logins" });
       return;
     }
     const id = Number(req.params.id);
     const parsed = UpdateUserSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid update" });
+      res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message ?? "Invalid update" });
+      return;
+    }
+    const [target] = await db
+      .select()
+      .from(staffUsersTable)
+      .where(eq(staffUsersTable.id, id));
+    if (
+      !target ||
+      (!session.canAccessAllBranches && target.branchId !== session.branchId)
+    ) {
+      res.status(404).json({ error: "Staff user not found" });
+      return;
+    }
+    // An owner may change their own password, but not other owners.
+    const problem =
+      (target.id === session.id
+        ? null
+        : await roleProblem(session, target.roleId)) ??
+      (parsed.data.roleId === undefined || parsed.data.roleId === target.roleId
+        ? null
+        : await roleProblem(session, parsed.data.roleId));
+    if (problem) {
+      res.status(403).json({ error: problem });
+      return;
+    }
+    if (
+      target.id === session.id &&
+      (parsed.data.isActive === false ||
+        (parsed.data.roleId ?? target.roleId) !== target.roleId)
+    ) {
+      res
+        .status(400)
+        .json({
+          error:
+            "You cannot change your own role or switch off your own account.",
+        });
       return;
     }
     const updates: Record<string, unknown> = {};
     if (parsed.data.roleId !== undefined) updates.roleId = parsed.data.roleId;
-    if (parsed.data.password) updates.passwordHash = hashPassword(parsed.data.password);
-    if (parsed.data.isActive !== undefined) updates.isActive = parsed.data.isActive;
+    if (parsed.data.password)
+      updates.passwordHash = hashPassword(parsed.data.password);
+    if (parsed.data.isActive !== undefined)
+      updates.isActive = parsed.data.isActive;
 
-    const [updated] = await db.update(staffUsersTable).set(updates).where(eq(staffUsersTable.id, id)).returning();
+    const [updated] = await db
+      .update(staffUsersTable)
+      .set(updates)
+      .where(eq(staffUsersTable.id, id))
+      .returning();
     if (!updated) {
       res.status(404).json({ error: "Staff user not found" });
       return;
     }
-    res.json({ id: updated.id, username: updated.username, roleId: updated.roleId, isActive: updated.isActive });
+    if (updated.id === session.id && parsed.data.password)
+      setSessionCookie(res, updated);
+    res.json({
+      id: updated.id,
+      username: updated.username,
+      roleId: updated.roleId,
+      isActive: updated.isActive,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to update staff user");
     res.status(500).json({ error: "Failed to update staff user" });
