@@ -90,7 +90,8 @@ router.get("/finance", async (req: Request, res: Response) => {
     const grossProfit = totalIncome - purchaseExpenses;
     const netProfit = totalIncome - totalExpenses;
 
-    const supplierPayables = filteredPos.reduce(
+    // Only goods that arrived are owed.
+    const supplierPayables = filteredPos.filter((p) => p.status === "received").reduce(
       (s, p) => s + Math.max(0, p.totalAmount - p.paidAmount),
       0,
     );

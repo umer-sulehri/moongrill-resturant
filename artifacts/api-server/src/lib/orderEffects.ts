@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { nowInPakistan } from "./bookings";
 import { HttpError } from "./httpError";
+import { moveStock } from "./stock";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Order = typeof ordersTable.$inferSelect;
@@ -150,35 +151,34 @@ async function returnIngredients(tx: Tx, order: Order, actor: string) {
       ),
     );
   if (!used.length) return;
-  const back = new Map<number, number>();
-  for (const m of used)
-    back.set(m.inventoryItemId, round3((back.get(m.inventoryItemId) ?? 0) - m.quantity));
-
   const items = await tx
     .select()
     .from(inventoryItemsTable)
-    .where(inArray(inventoryItemsTable.id, [...back.keys()]))
+    .where(inArray(inventoryItemsTable.id, [...new Set(used.map((m) => m.inventoryItemId))]))
     .orderBy(inventoryItemsTable.id)
     .for("update");
   for (const item of items) {
-    const quantity = back.get(item.id) ?? 0;
-    await tx
-      .update(inventoryItemsTable)
-      .set({ currentStock: round3(item.currentStock + quantity), updatedAt: new Date() })
-      .where(eq(inventoryItemsTable.id, item.id));
-    await tx.insert(stockMovementsTable).values({
-      inventoryItemId: item.id,
-      inventoryItemName: item.name,
-      branchId: order.branchId,
-      movementType: "sale_return",
-      quantity,
-      unit: item.unit,
-      unitCost: item.unitCost,
-      totalCost: Math.round(quantity * item.unitCost),
-      reference: order.orderNumber,
-      reason: "Order cancelled before cooking",
-      actor,
-    });
+    // Each part goes back to the place it was taken from.
+    const places = new Map<string, { storeId: number | null; centerId: number | null; quantity: number }>();
+    for (const m of used.filter((m) => m.inventoryItemId === item.id)) {
+      const key = `${m.storeId}:${m.centerId}`;
+      const place = places.get(key) ?? { storeId: m.storeId, centerId: m.centerId, quantity: 0 };
+      place.quantity = round3(place.quantity - m.quantity);
+      places.set(key, place);
+    }
+    let current = item;
+    for (const { storeId, centerId, quantity } of places.values()) {
+      const { currentStock } = await moveStock(tx, current, quantity, {
+        movementType: "sale_return",
+        branchId: order.branchId,
+        reference: order.orderNumber,
+        reason: "Order cancelled before cooking",
+        actor,
+        storeId,
+        centerId,
+      });
+      current = { ...current, currentStock };
+    }
   }
 }
 

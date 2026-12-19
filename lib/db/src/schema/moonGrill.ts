@@ -73,6 +73,8 @@ export const menuCategoriesTable = pgTable("menu_categories", {
   imageUrl: text("image_url"),
   sortOrder: integer("sort_order").notNull().default(0),
   isPublished: boolean("is_published").notNull().default(true),
+  /** The center (stores.code) that cooks this part of the menu. */
+  centerCode: text("center_code"),
 });
 
 export const menuSubcategoriesTable = pgTable("menu_subcategories", {

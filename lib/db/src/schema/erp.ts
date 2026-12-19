@@ -18,6 +18,8 @@ export interface PurchaseOrderItemData {
   unitCost: number;
   lineTotal: number;
   expiryDate?: string | null;
+  /** What really arrived. Empty until the goods are received. */
+  receivedQuantity?: number;
 }
 
 // ── 1. Dynamic Roles & Permissions (RBAC) ───────────────────────────────────
@@ -57,7 +59,12 @@ export const storesTable = pgTable("stores", {
   id: serial("id").primaryKey(),
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
   name: text("name").notNull(),
-  storeType: text("store_type").notNull().default("kitchen_center"), // main | kitchen_center
+  /** Stays the same when the name changes. The same center has the same code in every branch. */
+  code: text("code"),
+  icon: text("icon"),
+  imageUrl: text("image_url"),
+  /** main: the branch's own store, its stock is inventory_items.current_stock. Others use store_stock_balances. */
+  storeType: text("store_type").notNull().default("kitchen_center"), // main | store | kitchen_center
   isActive: boolean("is_active").notNull().default(true),
 });
 
@@ -65,6 +72,9 @@ export const rawMaterialCategoriesTable = pgTable("raw_material_categories", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
   description: text("description"),
+  icon: text("icon"),
+  imageUrl: text("image_url"),
+  sortOrder: integer("sort_order").notNull().default(0),
 });
 
 export const storeStockBalancesTable = pgTable("store_stock_balances", {
@@ -78,6 +88,8 @@ export const storeStockBalancesTable = pgTable("store_stock_balances", {
     .references(() => inventoryItemsTable.id, { onDelete: "cascade" }),
   inventoryItemName: text("inventory_item_name").notNull(),
   quantity: doublePrecision("quantity").notNull().default(0),
+  /** How much this place should always have. 0 means not set. */
+  keepQuantity: doublePrecision("keep_quantity").notNull().default(0),
   unit: text("unit").notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -87,7 +99,9 @@ export const inventoryItemsTable = pgTable("inventory_items", {
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
   sku: text("sku").notNull(),
   name: text("name").notNull(),
-  category: text("category").notNull(), // Meat & Poultry | Spices & Dry Goods | Dairy & Cheese | Produce | Packaging | Beverages
+  category: text("category").notNull(), // a name from raw_material_categories
+  icon: text("icon"),
+  imageUrl: text("image_url"),
   unit: text("unit").notNull(), // kg | g | litre | ml | piece | pack
   currentStock: doublePrecision("current_stock").notNull().default(0),
   minStock: doublePrecision("min_stock").notNull().default(5),
@@ -106,7 +120,7 @@ export const stockMovementsTable = pgTable("stock_movements", {
     .references(() => inventoryItemsTable.id, { onDelete: "cascade" }),
   inventoryItemName: text("inventory_item_name").notNull(),
   branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
-  movementType: text("movement_type").notNull(), // purchase_receipt | sale_consumption | wastage | damage | manual_adjustment
+  movementType: text("movement_type").notNull(), // purchase_receipt | stock_out | stock_in | stock_return | sale_consumption | sale_return | center_use | wastage | damage | manual_adjustment
   quantity: doublePrecision("quantity").notNull(), // positive = in, negative = out
   unit: text("unit").notNull(),
   unitCost: doublePrecision("unit_cost").notNull().default(0),
@@ -115,6 +129,10 @@ export const stockMovementsTable = pgTable("stock_movements", {
   reason: text("reason"),
   fromStoreName: text("from_store_name"),
   toStoreName: text("to_store_name"),
+  /** Whose balance changed. Empty means the main store. */
+  storeId: integer("store_id").references(() => storesTable.id, { onDelete: "set null" }),
+  /** Which center used it, when a dish took it from the main store. */
+  centerId: integer("center_id").references(() => storesTable.id, { onDelete: "set null" }),
   actor: text("actor").default("Admin"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -130,6 +148,8 @@ export const recipesTable = pgTable("recipes", {
   yieldServings: integer("yield_servings").notNull().default(1),
   prepTimeMinutes: integer("prep_time_minutes").notNull().default(20),
   instructions: text("instructions"),
+  /** The center that cooks it, when it is not the center of its menu category. */
+  centerCode: text("center_code"),
   isActive: boolean("is_active").notNull().default(true),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -162,6 +182,8 @@ export const purchaseOrdersTable = pgTable("purchase_orders", {
   collectorName: text("collector_name"),
   collectorPhone: text("collector_phone"),
   receivingStore: text("receiving_store").default("Main Store"),
+  receivingStoreId: integer("receiving_store_id").references(() => storesTable.id, { onDelete: "set null" }),
+  receivedBy: text("received_by"),
   invoiceNumber: text("invoice_number"),
   totalAmount: doublePrecision("total_amount").notNull().default(0),
   paidAmount: doublePrecision("paid_amount").notNull().default(0),

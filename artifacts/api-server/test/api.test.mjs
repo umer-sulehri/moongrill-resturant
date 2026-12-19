@@ -291,7 +291,7 @@ const newItem = async (currentStock) => {
     id, name,
     // The balance must always equal the sum of its records.
     stock: async () => {
-      const [x] = await q("select i.current_stock::float a, coalesce((select sum(quantity) from stock_movements where inventory_item_id=i.id),0)::float b from inventory_items i where id=$1", [id]);
+      const [x] = await q("select i.current_stock::float a, coalesce((select sum(quantity) from stock_movements where inventory_item_id=i.id and store_id is null),0)::float b from inventory_items i where id=$1", [id]);
       assert.ok(Math.abs(x.a - x.b) < 1e-6, `stock ${x.a} but records say ${x.b}`);
       return x.a;
     },
@@ -309,6 +309,9 @@ test("stock never goes below zero and every change is recorded", async () => {
   assert.equal((await api("PATCH", `/inventory/items/${item.id}`, { minStock: 1 }, "stock1")).body.currentStock, 7, "editing one field keeps the rest");
   assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 409);
   await api("POST", "/inventory/movements", { inventoryItemId: item.id, movementType: "wastage", quantity: 7, reason: "spoiled" }, "stock1");
+  assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 409, "BarbiQ still has some");
+  const { id: bbq } = await centerStock("barbiq", item);
+  await api("POST", "/inventory/count", { storeId: bbq, lines: [{ inventoryItemId: item.id, left: 0 }] }, "stock1");
   assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 200);
   assert.ok((await q("select count(*)::int n from stock_movements where inventory_item_id=$1", [item.id]))[0].n >= 5, "history stays");
   assert.ok(!(await api("GET", "/inventory", undefined, "stock1")).body.items.some((i) => i.id === item.id));
@@ -344,6 +347,147 @@ test("an order cancelled before cooking gives its ingredients back", async () =>
   } finally {
     await q("update recipes set is_active = (id <> $2) where menu_item_id = $1", [dish.id, recipe.id]);
   }
+});
+
+/** Stock of one center, checked against its own records. */
+const centerStock = async (code, item) => {
+  const [x] = await q(
+    `select s.id, coalesce((select quantity from store_stock_balances where store_id=s.id and inventory_item_id=$2),0)::float a,
+      coalesce((select sum(quantity) from stock_movements where store_id=s.id and inventory_item_id=$2),0)::float b
+     from stores s where s.code=$1 and s.branch_id=$3`, [code, item.id, branches[0].id]);
+  assert.ok(Math.abs(x.a - x.b) < 1e-6, `${code} has ${x.a} but records say ${x.b}`);
+  return x;
+};
+const today = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+const usageOf = async (storeId, item) =>
+  (await api("GET", `/inventory/usage?from=${today()}&to=${today()}`, undefined, "stock1")).body.rows.find((r) => r.storeId === storeId && r.inventoryItemId === item.id);
+
+test("every branch has its own main store and 8 centers", async () => {
+  await api("GET", "/inventory", undefined, "super");
+  const rows = await q("select branch_id, count(*)::int n, count(*) filter (where store_type='main')::int main from stores where is_active group by 1");
+  assert.equal(rows.length, branches.length);
+  for (const r of rows) assert.deepEqual([r.n, r.main], [9, 1]);
+  const mine = (await api("GET", "/inventory", undefined, "stock1")).body;
+  assert.ok(mine.stores.every((s) => s.branchId === branches[0].id));
+});
+
+test("a center's stock: given, used, wasted, counted and sent back all add up", async () => {
+  const item = await newItem(50);
+  const { id: bbq } = await centerStock("barbiq", item);
+  const give = (quantity) => api("POST", "/inventory/stock-out", { toStoreId: bbq, lines: [{ inventoryItemId: item.id, quantity }] }, "stock1");
+  assert.equal((await give(20)).status, 201);
+  assert.equal((await give(31)).status, 409, "more than the store has");
+  assert.equal(await item.stock(), 30);
+  const move = (movementType, quantity) => api("POST", "/inventory/movements", { inventoryItemId: item.id, storeId: bbq, movementType, quantity, reason: "test" }, "stock1");
+  assert.equal((await move("wastage", 2)).status, 201);
+  assert.equal((await move("stock_return", 5)).status, 201);
+  assert.equal((await move("center_use", 100)).status, 409);
+  assert.equal(await item.stock(), 35);
+  assert.equal((await api("POST", "/inventory/count", { storeId: bbq, lines: [{ inventoryItemId: item.id, left: 4 }] }, "stock1")).body.changed, 1);
+  assert.equal((await centerStock("barbiq", item)).a, 4);
+  const u = await usageOf(bbq, item);
+  assert.deepEqual([u.opening, u.got, u.used, u.wasted, u.returned, u.corrected, u.closing], [0, 20, 9, 2, 5, 0, 4]);
+  const ledger = (await api("GET", `/inventory/ledger?inventoryItemId=${item.id}&place=${bbq}`, undefined, "stock1")).body;
+  assert.deepEqual(ledger.map((l) => l.balance), [4, 13, 18, 20]);
+  const main = (await api("GET", `/inventory/ledger?inventoryItemId=${item.id}&place=main`, undefined, "stock1")).body;
+  assert.deepEqual(main.map((l) => l.balance), [35, 30, 50]);
+  assert.equal((await api("DELETE", `/inventory/items/${item.id}`, undefined, "stock1")).status, 409);
+  assert.equal((await api("PATCH", `/inventory/items/${item.id}`, { unit: "g" }, "stock1")).status, 409);
+});
+
+test("giving a list of items is all or nothing", async () => {
+  const a = await newItem(10), b = await newItem(1);
+  const { id } = await centerStock("chinese", a);
+  const r = await api("POST", "/inventory/stock-out", { toStoreId: id, lines: [{ inventoryItemId: a.id, quantity: 5 }, { inventoryItemId: b.id, quantity: 5 }] }, "stock1");
+  assert.equal(r.status, 409);
+  assert.equal(await a.stock(), 10);
+});
+
+test("a dish uses the stock of its own center first, then the main store", async () => {
+  const item = await newItem(10);
+  const { id } = await centerStock("pakistani", item);
+  await api("POST", "/inventory/stock-out", { toStoreId: id, lines: [{ inventoryItemId: item.id, quantity: 4 }] }, "stock1");
+  const [recipe] = await q("insert into recipes (menu_item_id, menu_item_name, name, center_code) values ($1, 'Test', 'Test', 'pakistani') returning id", [dish.id]);
+  await q("insert into recipe_ingredients (recipe_id, inventory_item_id, inventory_item_name, quantity, unit) values ($1, $2, 'Test', 3, 'kg')", [recipe.id, item.id]);
+  await q("update recipes set is_active = (id = $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  try {
+    await posOrder();
+    const second = await posOrder();
+    assert.equal((await centerStock("pakistani", item)).a, 0);
+    assert.equal(await item.stock(), 4);
+    let u = await usageOf(id, item);
+    assert.deepEqual([u.got, u.used, u.closing], [6, 6, 0]);
+    await api("PATCH", `/orders/${second.id}/status`, { status: "cancelled" }, "cashier1");
+    assert.equal((await centerStock("pakistani", item)).a, 1, "each part goes back where it came from");
+    assert.equal(await item.stock(), 6);
+    u = await usageOf(id, item);
+    assert.deepEqual([u.got, u.used, u.closing], [4, 3, 1]);
+  } finally {
+    await q("update recipes set is_active = (id <> $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  }
+});
+
+test("what to buy: centers first, less what is in the store and on order", async () => {
+  const item = await newItem(10);
+  await api("PATCH", `/inventory/items/${item.id}`, { minStock: 0 }, "stock1");
+  const a = (await centerStock("tandoor", item)).id, b = (await centerStock("bar", item)).id;
+  const keep = (storeId, n) => api("POST", "/inventory/levels", { storeId, inventoryItemId: item.id, keep: n }, "stock1");
+  await keep(a, 30); await keep(b, 10);
+  const plan = async () => (await api("GET", "/inventory", undefined, "stock1")).body.toBuy.find((p) => p.inventoryItemId === item.id);
+  let p = await plan();
+  assert.deepEqual([p.need, p.canGiveNow, p.buy, p.centers.map((c) => c.buy)], [40, 10, 30, [22.5, 7.5]]);
+  const supplier = (await api("POST", "/purchasing/suppliers", { name: item.name, phone: "03001234567" }, "stock1")).body;
+  const po = (await api("POST", "/purchasing/orders", { supplierId: supplier.id, branchId: branches[0].id, items: [{ inventoryItemId: item.id, quantity: 25, unitCost: 10 }] }, "stock1")).body;
+  p = await plan();
+  assert.deepEqual([p.onOrder, p.buy], [25, 5]);
+  // Only 20 came, at another price.
+  const got = await api("POST", `/purchasing/orders/${po.id}/receive`, { lines: [{ quantity: 20, unitCost: 12 }] }, "stock1");
+  assert.deepEqual([got.status, got.body.totalAmount, got.body.items[0].quantity, got.body.items[0].receivedQuantity], [200, 240, 25, 20]);
+  assert.equal(await item.stock(), 30);
+  assert.equal((await plan()).buy, 10);
+});
+
+test("buying: already here and paid in one step, a cancelled order adds nothing", async () => {
+  const item = await newItem(0);
+  const supplier = (await api("POST", "/purchasing/suppliers", { name: item.name, phone: "03001234567" }, "stock1")).body;
+  const buy = (extra) => api("POST", "/purchasing/orders", { supplierId: supplier.id, branchId: branches[0].id, items: [{ inventoryItemId: item.id, quantity: 10, unitCost: 100 }], ...extra }, "stock1");
+  const now = await buy({ receivedNow: true, paidNow: { amount: 400, paymentMethod: "cash" } });
+  assert.deepEqual([now.status, now.body.status, now.body.paidAmount], [201, "received", 400]);
+  assert.equal(await item.stock(), 10);
+  assert.equal((await buy({ receivedNow: true, paidNow: { amount: 4000, paymentMethod: "cash" } })).status, 409);
+  assert.equal(await item.stock(), 10, "nothing is saved when the payment is wrong");
+  const later = (await buy({})).body;
+  const owed = async () => (await api("GET", "/purchasing", undefined, "stock1")).body.suppliers.find((s) => s.id === supplier.id)?.outstandingBalance;
+  assert.equal(await owed(), 600, "goods that did not come are not owed");
+  assert.equal((await api("DELETE", `/purchasing/suppliers/${supplier.id}`, undefined, "stock1")).status, 409);
+  assert.equal((await api("POST", `/purchasing/orders/${later.id}/cancel`, {}, "stock1")).status, 200);
+  assert.equal((await api("POST", `/purchasing/orders/${later.id}/receive`, {}, "stock1")).status, 409);
+  assert.equal((await api("POST", "/purchasing/payments", { supplierId: supplier.id, amount: 601 }, "stock1")).status, 409);
+  assert.equal((await api("POST", "/purchasing/payments", { supplierId: supplier.id, amount: 600 }, "stock1")).status, 201);
+  assert.equal(await owed(), 0);
+  assert.equal((await api("DELETE", `/purchasing/suppliers/${supplier.id}`, undefined, "stock1")).status, 200);
+  assert.equal((await q("select count(*)::int n from supplier_payments where supplier_id=$1", [supplier.id]))[0].n, 2, "payments stay");
+});
+
+test("stores and categories: same names refused, full ones not removed, other branches closed", async () => {
+  const name = `Cold ${run}`;
+  const add = () => api("POST", "/inventory/categories", { name, icon: "🧊" }, "stock1");
+  const cat = await add();
+  assert.equal(cat.status, 201);
+  assert.equal((await add()).status, 409);
+  const item = await newItem(0);
+  await api("PATCH", `/inventory/items/${item.id}`, { category: name }, "stock1");
+  assert.equal((await api("DELETE", `/inventory/categories/${cat.body.id}`, undefined, "stock1")).status, 409);
+  await api("PATCH", `/inventory/categories/${cat.body.id}`, { name: `${name} room` }, "stock1");
+  assert.equal((await q("select category from inventory_items where id=$1", [item.id]))[0].category, `${name} room`);
+  const store = await api("POST", "/inventory/stores", { branchId: branches[0].id, name, storeType: "store" }, "stock1");
+  assert.equal(store.status, 201);
+  assert.equal((await api("PATCH", `/inventory/stores/${store.body.id}`, { isActive: false }, "stock1")).status, 200);
+  const [other] = await q("select id from stores where branch_id=$1 and code='bar'", [branches[1].id]);
+  assert.equal((await api("POST", "/inventory/stock-out", { toStoreId: other.id, lines: [{ inventoryItemId: item.id, quantity: 1 }] }, "stock1")).status, 403);
+  assert.equal((await api("PATCH", `/inventory/stores/${other.id}`, { name: "x" }, "stock1")).status, 403);
+  assert.equal((await api("POST", "/inventory/count", { storeId: store.body.id, lines: [{ inventoryItemId: item.id, left: 1 }] }, "chef1")).status, 403);
+  assert.equal((await api("GET", "/inventory/ledger", undefined, "cashier1")).status, 403);
 });
 
 test("rider cash: the server counts it, and a difference needs a reason", async () => {

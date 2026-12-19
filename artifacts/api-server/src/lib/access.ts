@@ -110,8 +110,8 @@ const RULES: Rule[] = [
   ["GET POST PATCH DELETE", /^\/(cms|promotions)(\/|$)/, ["cms.manage"]],
 
   // Stock and buying
-  ["GET", /^\/(inventory|recipes)$/, STOCK_READ],
-  ["POST DELETE", /^\/recipes(\/\d+)?$/, ["recipes.manage"]],
+  ["GET", /^\/(inventory(\/(ledger|usage))?|recipes)$/, STOCK_READ],
+  ["POST PATCH DELETE", /^\/recipes(\/\d+)?$/, ["recipes.manage"]],
   ["POST PATCH DELETE", /^\/inventory\//, ["inventory.manage"]],
   ["GET", /^\/purchasing$/, ["purchasing.manage", "inventory.manage"]],
   ["POST PATCH DELETE", /^\/purchasing\//, ["purchasing.manage"]],
@@ -137,6 +137,7 @@ const PATH_TABLES: Array<[RegExp, string]> = [
   [/^\/customers\/(\d+)/, "customers"],
   [/^\/promotions\/(\d+)/, "promotions"],
   [/^\/inventory\/items\/(\d+)/, "inventory_items"],
+  [/^\/inventory\/stores\/(\d+)/, "stores"],
   [/^\/purchasing\/orders\/(\d+)/, "purchase_orders"],
   [/^\/finance\/transactions\/(\d+)/, "finance_transactions"],
   [/^\/hr\/employees\/(\d+)/, "employees"],
@@ -153,6 +154,10 @@ const BODY_TABLES: Record<string, string> = {
   riderId: "delivery_riders",
   deliveryRiderId: "delivery_riders",
   purchaseOrderId: "purchase_orders",
+  storeId: "stores",
+  fromStoreId: "stores",
+  toStoreId: "stores",
+  receivingStoreId: "stores",
 };
 
 async function belongsElsewhere(table: string, id: number, branchId: number) {
