@@ -8,8 +8,10 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Bike, MapPin, PackageCheck, Wallet, BarChart3, Plus, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
+import { Link } from "wouter";
+import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
-import { opsApi, type DeliveryRider, type DeliveryZone } from "@/lib/ops-api";
+import { opsApi, type DeliveryRider } from "@/lib/ops-api";
 import { pkr, errMsg, label } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -26,13 +28,13 @@ const ORDER_FILTERS = [
 ];
 
 export default function DeliveryPage() {
+  const { can } = useStaff();
   const { scope } = useAdminScope();
   const branchId = scope ?? undefined;
   const qc = useQueryClient();
   const { toast } = useToast();
   const [orderFilter, setOrderFilter] = useState("all");
   const [riderModal, setRiderModal] = useState<Partial<DeliveryRider> | null>(null);
-  const [zoneModal, setZoneModal] = useState<Partial<DeliveryZone> | null>(null);
   const [handoverRiderId, setHandoverRiderId] = useState<number>(0);
   const [handedOverAmount, setHandedOverAmount] = useState<string>("");
   const [handoverNotes, setHandoverNotes] = useState("");
@@ -64,22 +66,14 @@ export default function DeliveryPage() {
     onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
   });
 
-  const saveZone = useMutation({
-    mutationFn: (z: Partial<DeliveryZone>) =>
-      z.id ? opsApi.updateZone(z.id, z) : opsApi.createZone({ ...z, branchId: branchId ?? 1 }),
-    onSuccess: () => { inv(); setZoneModal(null); toast({ title: "Zone saved" }); },
-    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
-  });
-
   const recordHandover = useMutation({
     mutationFn: (body: { riderId: number; orderIds: number[]; expectedAmount: number; handedOverAmount: number; notes?: string }) =>
       opsApi.recordHandover(body),
-    onSuccess: () => { inv(); setHandoverRiderId(0); setHandedOverAmount(""); setHandoverNotes(""); toast({ title: "Cash handover reconciled" }); },
+    onSuccess: () => { inv(); setHandoverRiderId(0); setHandedOverAmount(""); setHandoverNotes(""); toast({ title: "Cash received" }); },
     onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
   });
 
   const normStatus = (o: Record<string, any>) => {
-    if (o.deliveryStatus) return o.deliveryStatus;
     if (o.status === "pending") return "new";
     if (o.status === "accepted") return "confirmed";
     if (o.status === "preparing") return "preparing";
@@ -98,7 +92,7 @@ export default function DeliveryPage() {
   const riderPendingCod = useMemo(() => {
     if (!handoverRiderId) return { orderIds: [] as number[], expected: 0 };
     const matching = orders.filter(
-      (o) => o.deliveryRiderId === handoverRiderId && o.paymentMethod === "cod" && o.status !== "cancelled" && !o.codHandedOver,
+      (o) => o.deliveryRiderId === handoverRiderId && o.paymentMethod === "cod" && o.status === "completed" && !o.codHandedOver,
     );
     return {
       orderIds: matching.map((o) => o.id),
@@ -289,23 +283,20 @@ export default function DeliveryPage() {
         {/* 4. DELIVERY ZONES */}
         <TabsContent value="zones">
           <Panel
-            title={`Delivery Zones & Coverage (${zones.length})`}
-            action={<Button size="sm" onClick={() => setZoneModal({ deliveryFee: 150, minOrderAmount: 500, estimatedMinutes: 35, isActive: true })}><Plus className="h-4 w-4 mr-1" /> Add Zone</Button>}
+            title={`Delivery areas (${zones.length})`}
+            action={can("branches.manage") ? <Link href="/admin/branches" className="text-sm font-medium text-primary hover:underline">Change in Branches</Link> : <span className="text-xs text-muted-foreground">The owner can change these in Branches</span>}
           >
             <div className="divide-y">
               {zones.map((z) => (
                 <div key={z.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
                   <div>
                     <p className="font-semibold flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-primary" />{z.name}</p>
-                    <p className="text-xs text-muted-foreground">Areas: {z.areas}</p>
+                    <p className="text-xs text-muted-foreground">{z.branchName}</p>
                   </div>
                   <div className="flex items-center gap-4 text-xs">
                     <span>Fee: <strong className="font-mono">{pkr(z.deliveryFee)}</strong></span>
                     <span>Min Order: <strong className="font-mono">{pkr(z.minOrderAmount)}</strong></span>
                     <span>ETA: <strong>{z.estimatedMinutes}m</strong></span>
-                    <Button size="icon" variant="ghost" className="text-destructive" onClick={async () => { await opsApi.deleteZone(z.id); inv(); }}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
                   </div>
                 </div>
               ))}
@@ -315,7 +306,7 @@ export default function DeliveryPage() {
 
         {/* 5. CASH & COD HANDOVER */}
         <TabsContent value="cash" className="grid lg:grid-cols-2 gap-4">
-          <Panel title="Record Rider COD Handover">
+          <Panel title="Take cash from a rider">
             <div className="p-5 space-y-3 text-sm">
               <div>
                 <Label className="text-xs mb-1 block">Select Rider</Label>
@@ -333,21 +324,21 @@ export default function DeliveryPage() {
               </div>
               {handoverRiderId > 0 && (
                 <div className="rounded-lg bg-secondary/50 p-3 text-xs space-y-1">
-                  <p>Unsettled COD Orders: <strong>{riderPendingCod.orderIds.length}</strong></p>
-                  <p>Expected Cash Amount: <strong className="font-mono text-primary">{pkr(riderPendingCod.expected)}</strong></p>
+                  <p>Delivered cash orders: <strong>{riderPendingCod.orderIds.length}</strong></p>
+                  <p>Cash to collect: <strong className="font-mono text-primary">{pkr(riderPendingCod.expected)}</strong></p>
                 </div>
               )}
               <div>
-                <Label className="text-xs mb-1 block">Cash Handed Over (PKR)</Label>
+                <Label className="text-xs mb-1 block">Cash received (Rs.)</Label>
                 <Input type="number" value={handedOverAmount} onChange={(e) => setHandedOverAmount(e.target.value)} placeholder="0" />
               </div>
               <div>
                 <Label className="text-xs mb-1 block">Notes</Label>
-                <Input value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="Shortage/overage or shift note" />
+                <Input value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="If the cash is short or extra, write why" />
               </div>
               <Button
                 className="w-full"
-                disabled={!handoverRiderId || !handedOverAmount || recordHandover.isPending}
+                disabled={!handoverRiderId || !riderPendingCod.orderIds.length || !handedOverAmount || recordHandover.isPending}
                 onClick={() =>
                   recordHandover.mutate({
                     riderId: handoverRiderId,
@@ -358,7 +349,7 @@ export default function DeliveryPage() {
                   })
                 }
               >
-                <Wallet className="h-4 w-4 mr-1.5" /> Reconcile &amp; Record Handover
+                <Wallet className="h-4 w-4 mr-1.5" /> Save
               </Button>
             </div>
           </Panel>
@@ -439,25 +430,6 @@ export default function DeliveryPage() {
               </div>
               <div><Label className="text-xs mb-1 block">Fee per Delivery (PKR)</Label><Input type="number" value={riderModal.earningsPerDelivery ?? 150} onChange={(e) => setRiderModal({ ...riderModal, earningsPerDelivery: Number(e.target.value) })} /></div>
               <Button className="w-full" onClick={() => saveRider.mutate(riderModal)} disabled={saveRider.isPending}>Save Rider</Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* Add Zone Modal */}
-      <Dialog open={!!zoneModal} onOpenChange={(v) => !v && setZoneModal(null)}>
-        <DialogContent className="bg-card max-w-md">
-          <DialogTitle>Add Delivery Zone</DialogTitle>
-          {zoneModal && (
-            <div className="space-y-3 pt-2">
-              <div><Label className="text-xs mb-1 block">Zone Name *</Label><Input value={zoneModal.name ?? ""} onChange={(e) => setZoneModal({ ...zoneModal, name: e.target.value })} /></div>
-              <div><Label className="text-xs mb-1 block">Areas / Boundaries *</Label><Input value={zoneModal.areas ?? ""} onChange={(e) => setZoneModal({ ...zoneModal, areas: e.target.value })} placeholder="Area A, Street B..." /></div>
-              <div className="grid grid-cols-3 gap-2">
-                <div><Label className="text-xs mb-1 block">Fee (PKR)</Label><Input type="number" value={zoneModal.deliveryFee ?? 150} onChange={(e) => setZoneModal({ ...zoneModal, deliveryFee: Number(e.target.value) })} /></div>
-                <div><Label className="text-xs mb-1 block">Min Order</Label><Input type="number" value={zoneModal.minOrderAmount ?? 500} onChange={(e) => setZoneModal({ ...zoneModal, minOrderAmount: Number(e.target.value) })} /></div>
-                <div><Label className="text-xs mb-1 block">ETA (min)</Label><Input type="number" value={zoneModal.estimatedMinutes ?? 35} onChange={(e) => setZoneModal({ ...zoneModal, estimatedMinutes: Number(e.target.value) })} /></div>
-              </div>
-              <Button className="w-full" onClick={() => saveZone.mutate(zoneModal)} disabled={saveZone.isPending}>Save Zone</Button>
             </div>
           )}
         </DialogContent>

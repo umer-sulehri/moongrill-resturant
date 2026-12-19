@@ -126,7 +126,6 @@ const PATH_TABLES: Array<[RegExp, string]> = [
   [/^\/orders\/(\d+)/, "orders"],
   [/^\/delivery\/orders\/(\d+)/, "orders"],
   [/^\/delivery\/riders\/(\d+)/, "delivery_riders"],
-  [/^\/delivery\/zones\/(\d+)/, "delivery_zones"],
   [/^\/billing\/(\d+)/, "order_bills"],
   [/^\/tables\/(\d+)/, "restaurant_tables"],
   [/^\/floors\/(\d+)/, "restaurant_floors"],

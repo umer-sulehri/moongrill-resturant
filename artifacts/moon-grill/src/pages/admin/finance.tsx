@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { todayLocal } from "@/lib/format";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
@@ -28,7 +29,7 @@ export default function FinancePage() {
     amount: "",
     description: "",
     reference: "",
-    transactionDate: new Date().toISOString().slice(0, 10),
+    transactionDate: todayLocal(),
   });
 
   const recordTx = useMutation({
@@ -46,7 +47,7 @@ export default function FinancePage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp", "finance"] });
       setShowAdd(false);
-      setForm({ type: "expense", category: "Utilities", account: "cash", amount: "", description: "", reference: "", transactionDate: new Date().toISOString().slice(0, 10) });
+      setForm({ type: "expense", category: "Utilities", account: "cash", amount: "", description: "", reference: "", transactionDate: todayLocal() });
       toast({ title: "Transaction recorded in ledger" });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
@@ -81,7 +82,7 @@ export default function FinancePage() {
             <TrendingUp className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold text-emerald-700">{rs(pnl?.totalIncome ?? 0)}</p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">Orders: {rs(pnl?.orderRevenue ?? 0)} + Ledger: {rs(pnl?.ledgerIncome ?? 0)}</p>
+          <p className="text-[11px] text-muted-foreground mt-0.5">Paid orders: {rs(pnl?.orderRevenue ?? 0)} + other: {rs(pnl?.ledgerIncome ?? 0)}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -99,7 +100,7 @@ export default function FinancePage() {
           <p className="text-[11px] text-muted-foreground mt-0.5">Net Margin: {pnl?.profitMarginPercent ?? 0}%</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Outstanding Payables</p>
+          <p className="text-xs text-muted-foreground">Still to pay</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-amber-700">
             {rs((pnl?.supplierPayables ?? 0) + (pnl?.unpaidPayroll ?? 0))}
           </p>
@@ -128,7 +129,7 @@ export default function FinancePage() {
 
         <Panel title="Profit & Loss Statement" className="lg:col-span-1">
           <div className="p-5 space-y-2 text-xs font-mono">
-            <div className="flex justify-between"><span>Online & POS Sales</span><span className="text-emerald-700">{rs(pnl?.orderRevenue ?? 0)}</span></div>
+            <div className="flex justify-between"><span>Paid orders</span><span className="text-emerald-700">{rs(pnl?.orderRevenue ?? 0)}</span></div>
             <div className="flex justify-between"><span>Other Recorded Income</span><span className="text-emerald-700">{rs(pnl?.ledgerIncome ?? 0)}</span></div>
             <div className="flex justify-between border-t pt-2 font-semibold"><span>Total Revenue</span><span>{rs(pnl?.totalIncome ?? 0)}</span></div>
             <div className="flex justify-between text-rose-700"><span>Less: Purchase / COGS</span><span>-{rs(pnl?.purchaseExpenses ?? 0)}</span></div>
@@ -137,6 +138,10 @@ export default function FinancePage() {
             <div className="flex justify-between border-t pt-2 text-sm font-bold text-primary">
               <span>Net Profit</span>
               <span>{rs(pnl?.netProfit ?? 0)}</span>
+            </div>
+            <div className="border-t pt-2 space-y-1 text-muted-foreground" data-testid="finance-notes">
+              <div className="flex justify-between"><span>Orders not paid yet (not counted)</span><span>{rs(pnl?.unpaidOrders ?? 0)}</span></div>
+              <div className="flex justify-between"><span>Food wasted (already in purchases)</span><span>{rs(pnl?.wastageCost ?? 0)}</span></div>
             </div>
           </div>
         </Panel>

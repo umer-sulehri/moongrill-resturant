@@ -39,6 +39,11 @@ router.get("/finance", async (req: Request, res: Response) => {
       branchId && !Number.isNaN(branchId)
         ? txs.filter((t) => t.branchId === null || t.branchId === branchId)
         : txs;
+    // Wasted food was already paid for when it was bought, so it is shown but not subtracted twice.
+    const moneyTxs = filteredTxs.filter((t) => t.category !== "Wastage");
+    const wastageCost = filteredTxs
+      .filter((t) => t.category === "Wastage" && t.type === "expense")
+      .reduce((s, t) => s + t.amount, 0);
 
     const filteredOrders = (
       branchId && !Number.isNaN(branchId)
@@ -57,21 +62,26 @@ router.get("/finance", async (req: Request, res: Response) => {
         ? payrolls.filter((p) => p.branchId === null || p.branchId === branchId)
         : payrolls;
 
-    const orderRevenue = filteredOrders.reduce((s, o) => s + o.grandTotal, 0);
-    const ledgerIncome = filteredTxs
+    // Only money that was really received counts as income.
+    const paidOrders = filteredOrders.filter((o) => o.paymentStatus === "verified");
+    const orderRevenue = paidOrders.reduce((s, o) => s + o.grandTotal, 0);
+    const unpaidOrders = filteredOrders
+      .filter((o) => !["verified", "refunded"].includes(o.paymentStatus))
+      .reduce((s, o) => s + o.grandTotal, 0);
+    const ledgerIncome = moneyTxs
       .filter((t) => t.type === "income")
       .reduce((s, t) => s + t.amount, 0);
     const totalIncome = orderRevenue + ledgerIncome;
 
-    const totalExpenses = filteredTxs
+    const totalExpenses = moneyTxs
       .filter((t) => t.type === "expense")
       .reduce((s, t) => s + t.amount, 0);
 
-    const salaryExpenses = filteredTxs
+    const salaryExpenses = moneyTxs
       .filter((t) => t.type === "expense" && t.category === "Salaries")
       .reduce((s, t) => s + t.amount, 0);
 
-    const purchaseExpenses = filteredTxs
+    const purchaseExpenses = moneyTxs
       .filter((t) => t.type === "expense" && t.category === "Purchases")
       .reduce((s, t) => s + t.amount, 0);
 
@@ -89,23 +99,23 @@ router.get("/finance", async (req: Request, res: Response) => {
 
     // Expenses by category
     const expCatMap = new Map<string, number>();
-    for (const t of filteredTxs) {
+    for (const t of moneyTxs) {
       if (t.type !== "expense") continue;
       expCatMap.set(t.category, (expCatMap.get(t.category) ?? 0) + t.amount);
     }
 
     // Account balances (cash / bank / mobile_wallet)
     const accounts = { cash: 0, bank: 0, mobile_wallet: 0 };
-    for (const o of filteredOrders) {
+    for (const o of paidOrders) {
       if (o.paymentMethod === "cod" || o.paymentMethod === "cash_at_restaurant") {
         accounts.cash += o.grandTotal;
-      } else if (o.paymentMethod === "bank_transfer") {
+      } else if (o.paymentMethod === "bank_transfer" || o.paymentMethod === "card") {
         accounts.bank += o.grandTotal;
       } else {
         accounts.mobile_wallet += o.grandTotal;
       }
     }
-    for (const t of filteredTxs) {
+    for (const t of moneyTxs) {
       const key = (t.account as keyof typeof accounts) in accounts ? (t.account as keyof typeof accounts) : "cash";
       accounts[key] += t.type === "income" ? t.amount : -t.amount;
     }
@@ -114,6 +124,8 @@ router.get("/finance", async (req: Request, res: Response) => {
       transactions: filteredTxs.map((t) => ({ ...t, createdAt: t.createdAt.toISOString() })),
       pnl: {
         orderRevenue,
+        unpaidOrders,
+        wastageCost,
         ledgerIncome,
         totalIncome,
         purchaseExpenses,

@@ -89,13 +89,12 @@ export interface DeliveryRider {
 
 export interface DeliveryZone {
   id: number;
-  branchId?: number | null;
+  branchId: number;
+  branchName: string;
   name: string;
-  areas: string;
   deliveryFee: number;
   minOrderAmount: number;
   estimatedMinutes: number;
-  isActive: boolean;
 }
 
 export interface RiderCashHandover {
@@ -176,11 +175,6 @@ export const opsApi = {
   updateRider: (id: number, body: Partial<DeliveryRider>) =>
     req<DeliveryRider>(`/api/delivery/riders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteRider: (id: number) => req<{ ok: boolean }>(`/api/delivery/riders/${id}`, { method: "DELETE" }),
-  createZone: (body: Partial<DeliveryZone> & { branchId?: number }) =>
-    req<DeliveryZone>("/api/delivery/zones", { method: "POST", body: JSON.stringify(body) }),
-  updateZone: (id: number, body: Partial<DeliveryZone>) =>
-    req<DeliveryZone>(`/api/delivery/zones/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  deleteZone: (id: number) => req<{ ok: boolean }>(`/api/delivery/zones/${id}`, { method: "DELETE" }),
   updateDeliveryOrder: (id: number, body: Record<string, unknown>) =>
     req<unknown>(`/api/delivery/orders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   recordHandover: (body: {

@@ -1,14 +1,37 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { desc, eq, and } from "drizzle-orm";
+import { desc, eq, and, inArray } from "drizzle-orm";
 import {
   db,
   ordersTable,
   deliveryRidersTable,
-  deliveryZonesTable,
+  branchesTable,
+  financeTransactionsTable,
   riderCashHandoversTable,
 } from "@workspace/db";
 
+import { HttpError } from "../lib/httpError";
+import { dateInPakistan, nowInPakistan } from "../lib/bookings";
+import { changeOrderStatus } from "../lib/orderEffects";
+import { rupees } from "../lib/pricing";
+
 const router: IRouter = Router();
+
+/** Delivered, paid in cash to the rider, and not given to the counter yet. */
+const riderOwes = (o: typeof ordersTable.$inferSelect) =>
+  o.orderType === "delivery" &&
+  o.paymentMethod === "cod" &&
+  o.status === "completed" &&
+  !o.codHandedOver;
+
+const STATUS_OF: Record<string, string> = {
+  confirmed: "accepted",
+  preparing: "preparing",
+  ready_for_dispatch: "ready",
+  out_for_delivery: "dispatched",
+  delivered: "completed",
+  failed: "cancelled",
+  cancelled: "cancelled",
+};
 
 async function ensureDeliveryDefaults(branchId?: number) {
   const existingRiders = await db.select().from(deliveryRidersTable);
@@ -40,36 +63,6 @@ async function ensureDeliveryDefaults(branchId?: number) {
       },
     ]);
   }
-
-  const existingZones = await db.select().from(deliveryZonesTable);
-  if (existingZones.length === 0) {
-    await db.insert(deliveryZonesTable).values([
-      {
-        branchId: branchId || 1,
-        name: "City Center",
-        areas: "Tehsil Chowk, Main Bazaar, Railway Road",
-        deliveryFee: 100,
-        minOrderAmount: 500,
-        estimatedMinutes: 25,
-      },
-      {
-        branchId: branchId || 1,
-        name: "Model Town",
-        areas: "Model Town A & B, College Road",
-        deliveryFee: 150,
-        minOrderAmount: 800,
-        estimatedMinutes: 35,
-      },
-      {
-        branchId: branchId || 1,
-        name: "Cantt & Main Road",
-        areas: "Shakargarh Road, Bypass, Housing Colony",
-        deliveryFee: 200,
-        minOrderAmount: 1000,
-        estimatedMinutes: 45,
-      },
-    ]);
-  }
 }
 
 router.get("/delivery", async (req: Request, res: Response) => {
@@ -93,11 +86,23 @@ router.get("/delivery", async (req: Request, res: Response) => {
       .where(branchId ? eq(deliveryRidersTable.branchId, branchId) : undefined)
       .orderBy(deliveryRidersTable.id);
 
-    const zones = await db
+    // Delivery areas live on the branch: the same list the guest chooses from at checkout.
+    const branches = await db
       .select()
-      .from(deliveryZonesTable)
-      .where(branchId ? eq(deliveryZonesTable.branchId, branchId) : undefined)
-      .orderBy(deliveryZonesTable.id);
+      .from(branchesTable)
+      .where(branchId ? eq(branchesTable.id, branchId) : undefined)
+      .orderBy(branchesTable.id);
+    const zones = branches.flatMap((branch) =>
+      (branch.deliveryZones ?? []).map((zone, i) => ({
+        id: branch.id * 1000 + i,
+        branchId: branch.id,
+        branchName: branch.name,
+        name: zone.name,
+        deliveryFee: zone.fee,
+        minOrderAmount: zone.minOrder,
+        estimatedMinutes: zone.estimatedMinutes,
+      })),
+    );
 
     const handovers = await db
       .select()
@@ -105,25 +110,24 @@ router.get("/delivery", async (req: Request, res: Response) => {
       .where(branchId ? eq(riderCashHandoversTable.branchId, branchId) : undefined)
       .orderBy(desc(riderCashHandoversTable.handedOverAt));
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todayOrders = allOrders.filter(
-      (o) => new Date(o.createdAt).toISOString().slice(0, 10) === todayStr,
-    );
+    const today = nowInPakistan().date;
+    const todayOrders = allOrders.filter((o) => dateInPakistan(o.createdAt) === today);
 
+    const count = (...statuses: string[]) => allOrders.filter((o) => statuses.includes(o.status)).length;
     const summary = {
       totalToday: todayOrders.length,
-      pending: allOrders.filter((o) => ["pending", "new", "confirmed"].includes(o.deliveryStatus || o.status)).length,
-      preparing: allOrders.filter((o) => (o.deliveryStatus || o.status) === "preparing" || o.status === "accepted").length,
-      readyForDispatch: allOrders.filter((o) => (o.deliveryStatus || o.status) === "ready" || o.deliveryStatus === "ready_for_dispatch").length,
-      outForDelivery: allOrders.filter((o) => (o.deliveryStatus || o.status) === "dispatched" || o.deliveryStatus === "out_for_delivery").length,
-      completed: allOrders.filter((o) => o.status === "completed" || o.deliveryStatus === "delivered").length,
-      failed: allOrders.filter((o) => o.status === "cancelled" || o.deliveryStatus === "failed").length,
+      pending: count("pending"),
+      preparing: count("accepted", "preparing"),
+      readyForDispatch: count("ready"),
+      outForDelivery: count("dispatched"),
+      completed: count("completed"),
+      failed: count("cancelled"),
       activeRiders: riders.filter((r) => r.isActive && r.status !== "off_duty").length,
       codOutstanding: allOrders
-        .filter((o) => o.paymentMethod === "cod" && o.status !== "cancelled" && !o.codHandedOver)
+        .filter(riderOwes)
         .reduce((s, o) => s + Number(o.grandTotal || 0), 0),
       totalFeesCollected: allOrders
-        .filter((o) => o.status !== "cancelled")
+        .filter((o) => o.status !== "cancelled" && o.paymentStatus === "verified")
         .reduce((s, o) => s + Number(o.deliveryFee || 0), 0),
     };
 
@@ -194,162 +198,148 @@ router.delete("/delivery/riders/:id", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/delivery/zones", async (req: Request, res: Response) => {
-  try {
-    const b = req.body;
-    const [row] = await db
-      .insert(deliveryZonesTable)
-      .values({
-        branchId: b.branchId ? Number(b.branchId) : 1,
-        name: String(b.name || "").trim(),
-        areas: String(b.areas || "").trim(),
-        deliveryFee: Number(b.deliveryFee ?? 150),
-        minOrderAmount: Number(b.minOrderAmount ?? 500),
-        estimatedMinutes: Number(b.estimatedMinutes ?? 35),
-        isActive: b.isActive ?? true,
-      })
-      .returning();
-    res.status(201).json(row);
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-router.patch("/delivery/zones/:id", async (req: Request, res: Response) => {
-  try {
-    const id = Number(req.params.id);
-    const b = req.body;
-    const updates: Record<string, unknown> = {};
-    if (b.name !== undefined) updates.name = b.name;
-    if (b.areas !== undefined) updates.areas = b.areas;
-    if (b.deliveryFee !== undefined) updates.deliveryFee = Number(b.deliveryFee);
-    if (b.minOrderAmount !== undefined) updates.minOrderAmount = Number(b.minOrderAmount);
-    if (b.estimatedMinutes !== undefined) updates.estimatedMinutes = Number(b.estimatedMinutes);
-    if (b.isActive !== undefined) updates.isActive = Boolean(b.isActive);
-
-    const [row] = await db
-      .update(deliveryZonesTable)
-      .set(updates)
-      .where(eq(deliveryZonesTable.id, id))
-      .returning();
-    if (!row) { res.status(404).json({ error: "Zone not found" }); return; }
-    res.json(row);
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
-router.delete("/delivery/zones/:id", async (req: Request, res: Response) => {
-  try {
-    await db.delete(deliveryZonesTable).where(eq(deliveryZonesTable.id, Number(req.params.id)));
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
-  }
-});
-
 router.patch("/delivery/orders/:id", async (req: Request, res: Response) => {
   try {
-    const id = Number(req.params.id);
     const b = req.body;
-    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    const updated = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, Number(req.params.id)))
+        .for("update");
+      if (!order) throw new HttpError(404, "Order not found");
 
-    if (b.deliveryRiderId !== undefined) {
-      updates.deliveryRiderId = b.deliveryRiderId ? Number(b.deliveryRiderId) : null;
-    }
-    if (b.deliveryRiderName !== undefined) {
-      updates.deliveryRiderName = b.deliveryRiderName || null;
-    }
-    if (b.deliveryStatus !== undefined) {
-      updates.deliveryStatus = b.deliveryStatus;
-      if (b.deliveryStatus === "confirmed") updates.status = "accepted";
-      if (b.deliveryStatus === "preparing") updates.status = "preparing";
-      if (b.deliveryStatus === "ready_for_dispatch") updates.status = "ready";
-      if (b.deliveryStatus === "out_for_delivery") {
-        updates.status = "dispatched";
-        updates.dispatchedAt = new Date();
+      const updates: Partial<typeof ordersTable.$inferInsert> = { updatedAt: new Date() };
+      if (b.deliveryRiderId !== undefined) {
+        updates.deliveryRiderId = null;
+        updates.deliveryRiderName = null;
+        if (b.deliveryRiderId) {
+          const [rider] = await tx
+            .select()
+            .from(deliveryRidersTable)
+            .where(eq(deliveryRidersTable.id, Number(b.deliveryRiderId)));
+          if (!rider) throw new HttpError(404, "Rider not found");
+          if (order.codHandedOver) throw new HttpError(409, "The cash for this order is already handed over.");
+          updates.deliveryRiderId = rider.id;
+          updates.deliveryRiderName = rider.name;
+        }
       }
-      if (b.deliveryStatus === "delivered") {
-        updates.status = "completed";
-        updates.deliveredAt = new Date();
+      const riderId = updates.deliveryRiderId !== undefined ? updates.deliveryRiderId : order.deliveryRiderId;
+      if (b.deliveryStatus !== undefined) {
+        const next = STATUS_OF[b.deliveryStatus];
+        if (!next && b.deliveryStatus !== "new") throw new HttpError(400, "Unknown delivery step");
+        if (["out_for_delivery", "delivered"].includes(b.deliveryStatus) && !riderId)
+          throw new HttpError(409, "Choose a rider first.");
+        if (next) await changeOrderStatus(tx, order, next, req.staff?.fullName ?? "Staff");
+        updates.deliveryStatus = b.deliveryStatus;
+        if (b.deliveryStatus === "out_for_delivery") updates.dispatchedAt = new Date();
+        if (b.deliveryStatus === "delivered") updates.deliveredAt = new Date();
       }
-      if (b.deliveryStatus === "failed" || b.deliveryStatus === "cancelled") {
-        updates.status = "cancelled";
+      if (b.deliveryFailureReason !== undefined) updates.deliveryFailureReason = b.deliveryFailureReason;
+      // The rider has the cash. It counts as received at the counter only after the handover.
+      if (b.codCollected !== undefined) updates.codCollected = Boolean(b.codCollected);
+
+      const [row] = await tx
+        .update(ordersTable)
+        .set(updates)
+        .where(eq(ordersTable.id, order.id))
+        .returning();
+      if (riderId && b.deliveryStatus === "out_for_delivery")
+        await tx.update(deliveryRidersTable).set({ status: "on_delivery" }).where(eq(deliveryRidersTable.id, riderId));
+      if (riderId && ["delivered", "failed", "cancelled"].includes(b.deliveryStatus)) {
+        const [stillOut] = await tx
+          .select({ id: ordersTable.id })
+          .from(ordersTable)
+          .where(and(eq(ordersTable.deliveryRiderId, riderId), eq(ordersTable.status, "dispatched")))
+          .limit(1);
+        if (!stillOut)
+          await tx.update(deliveryRidersTable).set({ status: "available" }).where(eq(deliveryRidersTable.id, riderId));
       }
-    }
-    if (b.deliveryFailureReason !== undefined) {
-      updates.deliveryFailureReason = b.deliveryFailureReason;
-    }
-    if (b.codCollected !== undefined) {
-      updates.codCollected = Boolean(b.codCollected);
-      if (b.codCollected) updates.paymentStatus = "verified";
-    }
-
-    const [row] = await db
-      .update(ordersTable)
-      .set(updates)
-      .where(eq(ordersTable.id, id))
-      .returning();
-    if (!row) { res.status(404).json({ error: "Order not found" }); return; }
-
-    if (b.deliveryRiderId && b.deliveryStatus === "out_for_delivery") {
-      await db
-        .update(deliveryRidersTable)
-        .set({ status: "on_delivery" })
-        .where(eq(deliveryRidersTable.id, Number(b.deliveryRiderId)));
-    } else if (row.deliveryRiderId && (b.deliveryStatus === "delivered" || b.deliveryStatus === "failed")) {
-      await db
-        .update(deliveryRidersTable)
-        .set({ status: "available" })
-        .where(eq(deliveryRidersTable.id, row.deliveryRiderId));
-    }
-
-    res.json(row);
+      return row;
+    });
+    res.json(updated);
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to update delivery");
+    res.status(500).json({ error: "Failed to update delivery" });
   }
 });
 
 router.post("/delivery/handovers", async (req: Request, res: Response) => {
   try {
     const b = req.body;
-    const riderId = Number(b.riderId);
-    const [rider] = await db
-      .select()
-      .from(deliveryRidersTable)
-      .where(eq(deliveryRidersTable.id, riderId));
-    if (!rider) { res.status(404).json({ error: "Rider not found" }); return; }
+    const orderIds = [...new Set((Array.isArray(b.orderIds) ? b.orderIds : []).map(Number))] as number[];
+    const handedOverAmount = Number(b.handedOverAmount);
+    if (!orderIds.length) throw new HttpError(400, "This rider has no delivered cash orders to hand over.");
+    if (!(handedOverAmount >= 0)) throw new HttpError(400, "Enter the cash you received.");
 
-    const orderIds: number[] = Array.isArray(b.orderIds) ? b.orderIds.map(Number) : [];
-    const expectedAmount = Number(b.expectedAmount ?? 0);
-    const handedOverAmount = Number(b.handedOverAmount ?? 0);
-    const variance = handedOverAmount - expectedAmount;
+    const handover = await db.transaction(async (tx) => {
+      const [rider] = await tx
+        .select()
+        .from(deliveryRidersTable)
+        .where(eq(deliveryRidersTable.id, Number(b.riderId)));
+      if (!rider) throw new HttpError(404, "Rider not found");
+      const orders = await tx
+        .select()
+        .from(ordersTable)
+        .where(inArray(ordersTable.id, orderIds))
+        .orderBy(ordersTable.id)
+        .for("update");
+      if (orders.length !== orderIds.length || orders.some((o) => o.deliveryRiderId !== rider.id || !riderOwes(o)))
+        throw new HttpError(409, "These orders changed. Refresh the page and check again.");
 
-    const [handover] = await db
-      .insert(riderCashHandoversTable)
-      .values({
-        branchId: rider.branchId ?? 1,
-        riderId,
-        riderName: rider.name,
-        orderIds,
-        expectedAmount,
-        handedOverAmount,
-        variance,
-        receivedBy: b.receivedBy || "Cashier",
-        notes: b.notes || null,
-      })
-      .returning();
-
-    for (const oid of orderIds) {
-      await db
+      // The server adds up the orders itself, so a short amount cannot be hidden.
+      const expectedAmount = orders.reduce((sum, o) => sum + o.grandTotal, 0);
+      const variance = handedOverAmount - expectedAmount;
+      const notes = String(b.notes || "").trim();
+      if (variance !== 0 && !notes)
+        throw new HttpError(
+          409,
+          `The cash should be ${rupees(expectedAmount)}. It is ${rupees(Math.abs(variance))} ${variance < 0 ? "short" : "too much"}. Write the reason in the notes to save it anyway.`,
+        );
+      const receivedBy = req.staff?.fullName ?? "Cashier";
+      const [row] = await tx
+        .insert(riderCashHandoversTable)
+        .values({
+          branchId: rider.branchId ?? orders[0].branchId,
+          riderId: rider.id,
+          riderName: rider.name,
+          orderIds,
+          expectedAmount,
+          handedOverAmount,
+          variance,
+          receivedBy,
+          notes: notes || null,
+        })
+        .returning();
+      await tx
         .update(ordersTable)
         .set({ codCollected: true, codHandedOver: true, paymentStatus: "verified", updatedAt: new Date() })
-        .where(eq(ordersTable.id, oid));
-    }
-
+        .where(inArray(ordersTable.id, orderIds));
+      if (variance !== 0)
+        await tx.insert(financeTransactionsTable).values({
+          branchId: row.branchId,
+          type: variance < 0 ? "expense" : "income",
+          category: "Rider cash difference",
+          account: "cash",
+          amount: Math.abs(variance),
+          description: `${rider.name}: ${rupees(Math.abs(variance))} ${variance < 0 ? "short" : "extra"}. ${notes}`,
+          reference: `RIDER-${row.id}`,
+          transactionDate: nowInPakistan().date,
+        });
+      return row;
+    });
     res.status(201).json(handover);
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to record the handover");
+    res.status(500).json({ error: "Failed to record the handover" });
   }
 });
 

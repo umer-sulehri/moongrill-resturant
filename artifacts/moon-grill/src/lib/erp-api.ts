@@ -254,6 +254,8 @@ export interface FinanceResponse {
   }>;
   pnl: {
     orderRevenue: number;
+    unpaidOrders: number;
+    wastageCost: number;
     ledgerIncome: number;
     totalIncome: number;
     purchaseExpenses: number;
