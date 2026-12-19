@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -11,8 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Bike, CheckCircle2, Minus, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
+import { DishImage } from "@/components/dish-image";
 import { ItemCustomizer, type CustomizedLine } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
+import { useStaff } from "@/lib/staff";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { pkr, uid, errMsg, orderCharges, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
@@ -29,24 +32,22 @@ const TYPES = [
 ] as const;
 const NOTES = ["Less spicy", "Extra spicy", "No onions"];
 const NO_TABLE = "-";
+/** Each part of the menu keeps its own colour, so staff find it without reading. */
+const COLOURS = ["bg-[#9c3a1a]", "bg-[#3f6b35]", "bg-[#1f5f7a]", "bg-[#7a2e4d]", "bg-[#8a5a12]", "bg-[#4b4a8a]", "bg-[#a0352c]", "bg-[#2b6a5c]", "bg-[#6b4a2f]", "bg-[#5c3a7a]"];
+
+/** How long a table has been waiting, like "25 min" or "1h 10m". */
+function since(when: string) {
+  const min = Math.max(0, Math.floor((Date.now() - new Date(when).getTime()) / 60000));
+  return min < 1 ? "Now" : min < 60 ? `${min} min` : min < 1440 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${Math.floor(min / 1440)} d`;
+}
 
 /** A dish the branch does not sell this way, e.g. dine-in only. */
 const soldAs = (it: CustomerMenuItem, type: OrderType) =>
   ({ dine_in: it.dineInEnabled, pickup: it.pickupEnabled, delivery: it.deliveryEnabled })[type] !== false;
 
-function Chip({ on, ...props }: { on: boolean } & React.ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={cn("shrink-0 rounded-full border px-4 py-2 sm:px-3 sm:py-1.5 text-sm font-medium transition-colors", on ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:border-primary")}
-    />
-  );
-}
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1 text-sm font-medium">
+    <label className="block min-w-0 space-y-1 text-sm font-medium">
       <span>{label}</span>
       {children}
     </label>
@@ -57,7 +58,7 @@ export default function POS() {
   const { scope } = useAdminScope();
   // Changing branch starts a clean order: tables and dishes are different there.
   return (
-    <AdminLayout title="Take an order" requireBranch>
+    <AdminLayout title="Take an order" requireBranch fullScreen>
       {scope ? <TakeOrder key={scope} branchId={scope} /> : null}
     </AdminLayout>
   );
@@ -66,6 +67,7 @@ export default function POS() {
 function TakeOrder({ branchId }: { branchId: number }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { user } = useStaff();
   // ?table=...&guest=...&phone=...&mode=takeaway when coming from Tables and bookings
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
 
@@ -79,12 +81,12 @@ function TakeOrder({ branchId }: { branchId: number }) {
 
   const [type, setType] = useState<OrderType>(params.get("mode") === "takeaway" ? "pickup" : "dine_in");
   const [table, setTable] = useState(params.get("table") ?? "");
+  const [hall, setHall] = useState<string | null>(null);
   const [separate, setSeparate] = useState(false);
   const [addToId, setAddToId] = useState(0);
   const [pack, setPack] = useState(false);
   const [name, setName] = useState(params.get("guest") ?? "");
   const [phone, setPhone] = useState(params.get("phone") ?? "");
-  const [askGuest, setAskGuest] = useState(Boolean(params.get("guest")));
   const [addr, setAddr] = useState("");
   const [zone, setZone] = useState("");
   const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | null>(null);
@@ -96,6 +98,12 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [lastOrder, setLastOrder] = useState<{ id: number; text: string } | null>(null);
+
+  // Pop-ups would cover the tables, so on a big screen problems are shown in the order panel.
+  const [problem, setProblem] = useState<{ title: string; text: string } | null>(null);
+  const isPhone = () => !window.matchMedia("(min-width: 768px)").matches;
+  const warn = (title: string, text: string) => isPhone() ? toast({ title, description: text, variant: "destructive" }) : setProblem({ title, text });
+  useEffect(() => setProblem(null), [lines, type, table]);
 
   // The same order pressed twice is saved once; a changed order is a new one.
   const idem = useRef(uid());
@@ -117,6 +125,8 @@ function TakeOrder({ branchId }: { branchId: number }) {
     return map;
   }, [bookings, tables]);
 
+  const halls = [...new Set(tables.map((t) => t.section))];
+  const shownTables = tables.filter((t) => !hall || t.section === hall);
   const tableRow = tables.find((t) => t.name === table && !booked.has(t.name));
   const tableChosen = table === NO_TABLE || Boolean(tableRow);
 
@@ -140,6 +150,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
     : current === "popular" ? popular
     : current === "extras" ? extras
     : items.filter((i) => i.categoryId === current && (subcat === null || i.subcategoryId === subcat));
+  const sections = [
+    ...(popular.length ? [{ id: "popular" as const, name: "Popular", imageUrl: popular.find((i) => i.imageUrl)?.imageUrl }] : []),
+    ...(extras.length ? [{ id: "extras" as const, name: "Naan, salad, drinks", imageUrl: null }] : []),
+    ...categories.map((c) => ({ id: c.id, name: c.name, imageUrl: c.imageUrl })),
+  ];
+  const dishes = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (dishes.current) dishes.current.scrollTop = 0; }, [current, subcat, search]);
   const openTab = (t: typeof tab) => { setTab(t); setSubcat(null); setQ(""); };
 
   // ── The order ─────────────────────────────────────────────────────────────
@@ -200,11 +217,12 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const goTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   function finished(id: number, text: string, detail: string) {
-    toast({ title: text, description: detail });
-    setLastOrder({ id, text });
+    if (isPhone()) toast({ title: text, description: detail });
+    setLastOrder({ id, text: `${text}. ${detail}` });
+    setProblem(null);
     // Nothing of this guest may stay for the next one.
     setLines([]); setTable(""); setSeparate(false); setAddToId(0); setPack(false); setNoteFor(null);
-    setName(""); setPhone(""); setAskGuest(false); setAddr(""); setZone(""); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
+    setName(""); setPhone(""); setAddr(""); setZone(""); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
     for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey()]) qc.invalidateQueries({ queryKey });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -217,16 +235,16 @@ function TakeOrder({ branchId }: { branchId: number }) {
   function send() {
     if (missing) return goTo(missing[1]);
     const failed = (e: unknown) => {
-      toast({ title: "Not sent", description: errMsg(e), variant: "destructive" });
+      warn("Not sent", errMsg(e));
       for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey(), getGetBranchMenuQueryKey(p)]) qc.invalidateQueries({ queryKey });
     };
-    const dishes = lines.map((l) => ({
+    const wanted = lines.map((l) => ({
       menuItemId: l.menuItemId, variantId: l.variantId, addonOptionIds: l.addonOptionIds, quantity: l.quantity, specialInstructions: l.specialInstructions.trim() || null,
     }));
     if (addTo) {
       const asTakeAway = pack || type === "pickup";
       append.mutate(
-        { id: addTo.id, body: { asTakeAway, items: dishes.map((d) => ({ ...d, isTakeAway: asTakeAway })) } },
+        { id: addTo.id, body: { asTakeAway, items: wanted.map((d) => ({ ...d, isTakeAway: asTakeAway })) } },
         { onSuccess: () => finished(addTo.id, `Added to order ${addTo.orderNumber}`, `${count} more · ${pkr(subtotal)}`), onError: failed },
       );
       return;
@@ -240,7 +258,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
           tableNumber: type === "dine_in" ? (tableRow?.name ?? "Walk-in") : type === "pickup" && tableRow ? `${tableRow.name} (Take Away)` : null,
           deliveryAddress: type === "delivery" ? addr.trim() : null,
           deliveryZone: type === "delivery" ? zone : null,
-          items: dishes,
+          items: wanted,
         },
       },
       { onSuccess: (o) => finished(o.id, `Order ${o.orderNumber} sent to kitchen`, pkr(o.grandTotal)), onError: failed },
@@ -252,182 +270,203 @@ function TakeOrder({ branchId }: { branchId: number }) {
     : type === "dine_in" ? (tableRow ? `Table ${tableRow.name}` : table === NO_TABLE ? "Dine-in, no table" : "Dine-in")
     : type === "pickup" ? "Takeaway" : "Delivery";
 
+  // The top line of the page: table, waiter, kind of order, time open.
+  const [topBar, setTopBar] = useState<HTMLElement | null>(null);
+  useEffect(() => setTopBar(document.getElementById("page-actions")), []);
+  const facts = [
+    ["Table", type === "dine_in" ? (tableRow?.name ?? (table === NO_TABLE ? "No table" : "Not chosen")) : "None"],
+    ["Waiter", (type === "dine_in" && tableRow?.waiterName) || user?.fullName.replace(/\s*\(.*/, "") || "None"],
+    ["Order", TYPES.find((t) => t.id === type)!.label],
+    ["Open for", addTo ? since(addTo.createdAt) : "New"],
+  ];
+
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]">
-      <div className="min-w-0 space-y-4">
-        {/* 1. Who is it for */}
-        <section id="pos-where" className="scroll-mt-20 rounded-xl border bg-card p-4 space-y-4">
-          <div className="grid grid-cols-3 gap-2">
-            {TYPES.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id} type="button" data-testid={`pos-type-${id}`} aria-pressed={type === id}
-                onClick={() => { setType(id); setAddToId(0); }}
-                className={cn("flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center justify-center gap-1.5 xl:gap-2 rounded-xl border-2 py-3 text-sm xl:text-base font-semibold transition-colors", type === id ? "border-primary bg-primary text-primary-foreground" : "border-border hover:border-primary")}
-              >
-                <Icon className="h-5 w-5" /> {label}
-              </button>
-            ))}
-          </div>
-
-          {type === "dine_in" && !tableChosen && (
-            <div className="space-y-2">
-              <p className="text-sm font-semibold">Which table?</p>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
-                {tables.map((t) => {
-                  const guest = booked.get(t.name);
-                  const busy = Boolean(orderAt(t.name)) || t.status === "occupied";
-                  const shut = t.status === "unavailable";
-                  return (
-                    <button
-                      key={t.id} type="button" data-testid={`pos-table-${t.id}`} disabled={shut}
-                      onClick={() => guest
-                        ? toast({ title: `${t.name} is booked for ${guest}`, description: "If they have arrived, seat them in Tables and bookings first.", variant: "destructive" })
-                        : (setTable(t.name), setSeparate(false))}
-                      className={cn("rounded-xl border-2 px-3 py-2.5 text-left transition-colors disabled:opacity-40",
-                        guest ? "border-rose-200 bg-rose-50 text-rose-900" : busy ? "border-amber-300 bg-amber-50 text-amber-950 hover:border-amber-500" : "border-emerald-300 bg-emerald-50 text-emerald-950 hover:border-emerald-600")}
-                    >
-                      <span className="block text-base font-bold">{t.name}</span>
-                      <span className="block text-xs">{guest ? "Booked" : shut ? "Closed" : busy ? "Busy" : t.status === "cleaning" ? "Cleaning" : `Free, ${t.capacity} seats`}</span>
-                    </button>
-                  );
-                })}
-                <button type="button" data-testid="pos-no-table" onClick={() => setTable(NO_TABLE)} className="rounded-xl border-2 border-dashed px-3 py-2.5 text-left hover:border-primary">
-                  <span className="block text-base font-bold">No table</span>
-                  <span className="block text-xs text-muted-foreground">Walk-in guest</span>
-                </button>
-              </div>
+    <div className="flex flex-col gap-3 md:grid md:h-full md:min-h-[500px] md:grid-cols-[270px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)_auto_auto] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
+      {topBar && createPortal(
+        <dl className="hidden gap-2 md:flex" data-testid="pos-facts">
+          {facts.map(([k, v]) => (
+            <div key={k} className="min-w-20 max-w-40 rounded-lg border bg-card px-3 py-1">
+              <dt className="text-[11px] text-muted-foreground">{k}</dt>
+              <dd className="truncate text-sm font-semibold">{v}</dd>
             </div>
-          )}
+          ))}
+        </dl>, topBar)}
 
-          {type === "dine_in" && tableChosen && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <p className="text-lg font-bold">{tableRow ? `Table ${tableRow.name}` : "No table"}</p>
-              <Button variant="outline" size="sm" data-testid="pos-change-table" onClick={() => { setTable(""); setAddToId(0); }}>Change table</Button>
-            </div>
-          )}
-
-          {tableOrder && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" data-testid="pos-busy-note">
-              <p>{separate ? "This will be a new order with its own bill." : <>This table has an open order ({tableOrder.orderNumber}, {pkr(tableOrder.grandTotal)}). New dishes are added to it.</>}</p>
-              <button type="button" className="mt-1 font-semibold underline" onClick={() => setSeparate(!separate)}>
-                {separate ? "Add to the open order instead" : "Make a separate bill instead"}
-              </button>
-            </div>
-          )}
-
-          {otherOpen.length > 0 && (
-            <Field label="New order, or add to an open one?">
-              <select value={addToId} onChange={(e) => setAddToId(Number(e.target.value))} data-testid="select-pos-append-order" className="h-11 w-full rounded-lg border bg-background px-3 text-sm">
-                <option value={0}>New order</option>
-                {otherOpen.map((o) => <option key={o.id} value={o.id}>Add to {o.orderNumber}, {o.customerName}</option>)}
-              </select>
-            </Field>
-          )}
-
-          {!addTo && type === "delivery" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Phone"><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0300 1234567" className="h-11" data-testid="pos-phone" /></Field>
-              <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name" className="h-11" data-testid="pos-name" /></Field>
-              <Field label="Address"><Input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="House, street, landmark" className="h-11" data-testid="pos-address" /></Field>
-              <Field label="Area">
-                <select value={zone} onChange={(e) => setZone(e.target.value)} data-testid="pos-zone" className="h-11 w-full rounded-lg border bg-background px-3 text-sm">
-                  <option value="">Choose the area</option>
-                  {data?.branch.deliveryZones.map((z) => <option key={z.name} value={z.name}>{z.name} ({pkr(z.fee)})</option>)}
-                </select>
-              </Field>
-            </div>
-          )}
-
-          {!addTo && type !== "delivery" && (type === "pickup" || tableChosen) && (askGuest ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Guest name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" className="h-11" data-testid="pos-name" /></Field>
-              <Field label="Phone"><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Optional" className="h-11" data-testid="pos-phone" /></Field>
-              {type === "pickup" && (
-                <Field label="Sitting at a table?">
-                  <select value={tableRow?.name ?? ""} onChange={(e) => setTable(e.target.value)} className="h-11 w-full rounded-lg border bg-background px-3 text-sm">
-                    <option value="">No</option>
-                    {tables.filter((t) => !booked.has(t.name)).map((t) => <option key={t.id} value={t.name}>Table {t.name}</option>)}
-                  </select>
-                </Field>
-              )}
-            </div>
-          ) : (
-            <button type="button" data-testid="pos-add-guest" onClick={() => setAskGuest(true)} className="text-sm font-medium text-primary hover:underline">
-              + Add guest name or phone (optional){type === "pickup" && tableRow ? `. Takeaway for table ${tableRow.name}` : ""}
+      {/* Halls and tables, always at the bottom of the screen (at the top on a phone) */}
+      <section id="pos-where" className="order-1 scroll-mt-20 space-y-2 rounded-xl border bg-card p-2.5 md:order-none md:col-span-2 md:row-start-3">
+        <div className="flex flex-wrap gap-2">
+          {TYPES.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id} type="button" data-testid={`pos-type-${id}`} aria-pressed={type === id}
+              onClick={() => { setType(id); setAddToId(0); }}
+              className={cn("flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors", type === id ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/70")}
+            >
+              <Icon className="h-4 w-4" /> {label}
             </button>
           ))}
-        </section>
-
-        {/* 2. Dishes */}
-        <section id="pos-menu" className="scroll-mt-20 space-y-3">
-          <div className="relative">
-            <Search className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a dish, like karahi or pepsi" className="h-12 bg-card pl-11 pr-12 text-base" data-testid="input-pos-search" />
-            {q && <button type="button" aria-label="Clear search" onClick={() => setQ("")} className="absolute right-1 top-1 grid h-10 w-10 place-items-center text-muted-foreground"><X className="h-5 w-5" /></button>}
-          </div>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-1.5">
-            {popular.length > 0 && <Chip on={!search && current === "popular"} onClick={() => openTab("popular")} data-testid="pos-cat-popular">Popular</Chip>}
-            {extras.length > 0 && <Chip on={!search && current === "extras"} onClick={() => openTab("extras")} data-testid="pos-cat-extras">Naan, salad, drinks</Chip>}
-            {categories.map((c) => <Chip key={c.id} on={!search && current === c.id} onClick={() => openTab(c.id)} data-testid={`pos-cat-${c.id}`}>{c.name}</Chip>)}
-          </div>
-          {subs.length > 1 && (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-sm">
-              {[{ id: null, name: "All" }, ...subs].map((s) => (
-                <button key={s.id ?? 0} type="button" onClick={() => setSubcat(s.id)} className={cn("border-b-2 py-1.5", subcat === s.id ? "border-primary font-semibold text-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>{s.name}</button>
+          {type === "dine_in" && halls.length > 1 && (
+            <div className="flex w-full gap-1 overflow-x-auto no-scrollbar rounded-lg border p-1 md:w-auto md:max-w-[60%]">
+              {[null, ...halls].map((h) => (
+                <button key={h ?? ""} type="button" aria-pressed={hall === h} onClick={() => setHall(h)} className={cn("min-h-9 shrink-0 rounded-md px-3 text-sm font-medium", hall === h ? "bg-foreground text-background" : "hover:bg-secondary")}>{h ?? "All halls"}</button>
               ))}
             </div>
           )}
+        </div>
 
-          <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-3 2xl:grid-cols-4">
-            {isLoading && Array.from({ length: 9 }).map((_, k) => <Skeleton key={k} className="h-24 rounded-xl" />)}
-            {!isLoading && !visible.length && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">No dish found. Try a shorter word.</p>}
-            {visible.map((it) => {
-              const sizes = sizesOf(it);
-              const inOrder = lines.reduce((n, l) => n + (l.menuItemId === it.id ? l.quantity : 0), 0);
-              const off = !it.isAvailable ? "Sold out" : !soldAs(it, type) ? "Not sold this way" : null;
-              const box = cn("relative flex flex-col justify-between gap-2 rounded-xl border-2 bg-card p-3 text-left", inOrder ? "border-primary" : "border-border", off && "opacity-50");
-              const title = (
-                <span className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-semibold leading-snug sm:text-[15px]">{it.name}</span>
-                  {inOrder > 0 && <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">{inOrder}</span>}
-                </span>
-              );
-              // Sizes are on the card, so one tap is enough. Dishes with extra choices open a small window.
-              if (!off && sizes.length > 1 && !it.addonGroups.length)
-                return (
-                  <div key={it.id} className={box} data-testid={`pos-item-${it.id}`}>
-                    {title}
-                    <span className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                      {sizes.map((v) => (
-                        <button key={v.id} type="button" data-testid={`pos-size-${v.id}`} onClick={() => tap(it, v.id)} className="flex min-h-11 items-center justify-between gap-x-2 sm:flex-col sm:items-start sm:justify-center lg:flex-row lg:items-center lg:justify-between xl:flex-col xl:items-start xl:justify-center rounded-lg bg-secondary px-2.5 py-1 text-left text-sm leading-tight hover:bg-primary hover:text-primary-foreground active:scale-[0.98] transition">
-                          <span>{v.name}</span><span className="whitespace-nowrap font-semibold tabular-nums">{pkr(v.price)}</span>
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                );
+        {type === "dine_in" ? (
+          <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(60px,1fr))] gap-1.5 overflow-y-auto p-0.5 md:max-h-[7.25rem] short:md:max-h-[6.25rem]">
+            <button type="button" data-testid="pos-no-table" aria-pressed={table === NO_TABLE} onClick={() => { setTable(NO_TABLE); setAddToId(0); }} className={cn("min-h-[52px] short:min-h-11 rounded-lg border border-dashed px-1 text-sm font-semibold", table === NO_TABLE ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary")}>No table</button>
+            {shownTables.map((t) => {
+              const guest = booked.get(t.name);
+              const open = orderAt(t.name);
+              const busy = Boolean(open) || t.status === "occupied";
+              const shut = t.status === "unavailable";
+              const on = tableRow?.id === t.id;
               return (
-                <button key={it.id} type="button" disabled={Boolean(off)} data-testid={`pos-item-${it.id}`} onClick={() => tap(it)} className={cn(box, "min-h-24 transition hover:border-primary active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:border-border")}>
-                  {title}
-                  <span className="flex items-center justify-between gap-2 text-sm">
-                    <span className="font-semibold tabular-nums text-primary">{sizes.length > 1 ? "From " : ""}{pkr(sizes[0]?.price ?? it.price)}</span>
-                    <span className="text-xs text-muted-foreground">{off ?? (it.addonGroups.length ? "Choose" : "")}</span>
-                  </span>
+                <button
+                  key={t.id} type="button" data-testid={`pos-table-${t.id}`} disabled={shut} aria-pressed={on}
+                  onClick={() => guest
+                    ? warn(`${t.name} is booked for ${guest}`, "If they have arrived, seat them in Tables and bookings first.")
+                    : (setTable(t.name), setSeparate(false), setAddToId(0))}
+                  className={cn("min-h-[52px] short:min-h-11 rounded-lg border px-1 text-center leading-tight transition-colors disabled:opacity-40",
+                    on ? "border-primary bg-primary text-primary-foreground" : guest ? "border-purple-300 bg-purple-200 text-purple-950" : busy ? "border-yellow-400 bg-yellow-200 text-yellow-950 hover:border-yellow-600" : "bg-background hover:border-primary")}
+                >
+                  <span className="block truncate text-base font-bold">{t.name}</span>
+                  <span className="block text-[11px]">{guest ? "Booked" : shut ? "Closed" : open ? since(open.createdAt) : busy ? "Busy" : t.status === "cleaning" ? "Cleaning" : "Free"}</span>
                 </button>
               );
             })}
           </div>
-        </section>
-      </div>
+        ) : !addTo && (
+          <div className="grid gap-2 p-0.5 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label={type === "delivery" ? "Phone" : "Phone (optional)"}><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0300 1234567" className="h-11" data-testid="pos-phone" /></Field>
+            <Field label="Name (optional)"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name" className="h-11" data-testid="pos-name" /></Field>
+            {type === "delivery" ? (
+              <>
+                <Field label="Address"><Input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="House, street, landmark" className="h-11" data-testid="pos-address" /></Field>
+                <Field label="Area">
+                  <select value={zone} onChange={(e) => setZone(e.target.value)} data-testid="pos-zone" className="h-11 w-full rounded-lg border bg-background px-3 text-sm">
+                    <option value="">Choose the area</option>
+                    {data?.branch.deliveryZones.map((z) => <option key={z.name} value={z.name}>{z.name} ({pkr(z.fee)})</option>)}
+                  </select>
+                </Field>
+              </>
+            ) : (
+              <Field label="Sitting at a table?">
+                <select value={tableRow?.name ?? ""} onChange={(e) => setTable(e.target.value)} data-testid="pos-pickup-table" className="h-11 w-full rounded-lg border bg-background px-3 text-sm">
+                  <option value="">No</option>
+                  {tables.filter((t) => !booked.has(t.name)).map((t) => <option key={t.id} value={t.name}>Table {t.name}</option>)}
+                </select>
+              </Field>
+            )}
+          </div>
+        )}
+      </section>
 
-      {/* 3. Check and send */}
-      <aside ref={ticket} id="pos-ticket" className="scroll-mt-20 flex flex-col self-start rounded-xl border bg-card lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
-        <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+      {/* The menu: every part always in sight */}
+      <nav aria-label="Menu" className="order-2 -mx-3 grid auto-cols-[132px] grid-flow-col grid-rows-2 gap-1.5 overflow-x-auto no-scrollbar px-3 md:order-none md:col-start-2 md:row-start-2 md:mx-0 md:grid-flow-row md:grid-rows-none md:grid-cols-7 md:px-0">
+        {sections.map((c, i) => {
+          const on = !search && current === c.id;
+          return (
+            <button key={c.id} type="button" data-testid={`pos-cat-${c.id}`} aria-pressed={on} onClick={() => openTab(c.id)}
+              className={cn("relative h-14 short:h-12 overflow-hidden rounded-lg px-1 text-center text-xs font-bold leading-tight text-white transition lg:text-[13px]", COLOURS[i % COLOURS.length], on ? "outline-[3px] -outline-offset-[3px] outline-amber-300" : "hover:brightness-110")}>
+              {c.imageUrl && <DishImage url={c.imageUrl} name={c.name} className="absolute inset-0 h-full w-full opacity-40" />}
+              <span className="relative line-clamp-3 [text-shadow:0_1px_2px_rgb(0_0_0/0.8)]">{c.name}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Dishes of the chosen part */}
+      <section id="pos-menu" className="order-3 flex min-h-0 scroll-mt-20 flex-col overflow-hidden rounded-xl border bg-card md:order-none md:col-start-2 md:row-start-1">
+        <div className="flex items-center justify-between gap-3 bg-primary px-3 py-1.5 text-primary-foreground">
+          <h2 className="truncate text-base font-bold">{search ? "Search" : sections.find((c) => c.id === current)?.name}</h2>
+          <div className="relative w-52 shrink-0 text-foreground sm:w-64">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a dish" className="h-10 bg-card pl-8 pr-10" data-testid="input-pos-search" />
+            {q && <button type="button" aria-label="Clear search" onClick={() => setQ("")} className="absolute right-0 top-0 grid h-10 w-10 place-items-center text-muted-foreground"><X className="h-4 w-4" /></button>}
+          </div>
+        </div>
+        {subs.length > 1 && (
+          <div className="flex gap-x-4 overflow-x-auto no-scrollbar border-b px-3 text-sm">
+            {[{ id: null, name: "All" }, ...subs].map((s) => (
+              <button key={s.id ?? 0} type="button" onClick={() => setSubcat(s.id)} className={cn("shrink-0 border-b-2 py-2", subcat === s.id ? "border-primary font-semibold text-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>{s.name}</button>
+            ))}
+          </div>
+        )}
+        <div className="grid flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 overflow-y-auto p-2" ref={dishes} data-testid="pos-dishes">
+          {isLoading && Array.from({ length: 10 }).map((_, k) => <Skeleton key={k} className="h-36 rounded-lg" />)}
+          {!isLoading && !visible.length && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">No dish found. Try a shorter word.</p>}
+          {visible.map((it) => {
+            const sizes = sizesOf(it);
+            const inOrder = lines.reduce((n, l) => n + (l.menuItemId === it.id ? l.quantity : 0), 0);
+            const off = !it.isAvailable ? "Sold out" : !soldAs(it, type) ? "Not sold this way" : null;
+            const box = cn("flex flex-col overflow-hidden rounded-lg border-2 bg-background text-left", inOrder ? "border-primary" : "border-border", off && "opacity-50");
+            const top = (
+              <>
+                <span className="relative block">
+                  <DishImage url={it.imageUrl} name={it.name} hint={it.categoryName} className="h-20 w-full short:h-16" />
+                  {inOrder > 0 && <span className="absolute right-1.5 top-1.5 grid h-7 min-w-7 place-items-center rounded-full bg-primary px-1.5 text-sm font-bold text-primary-foreground">{inOrder}</span>}
+                </span>
+                <span className="block px-2 pt-1.5 text-sm font-semibold leading-tight">{it.name}</span>
+              </>
+            );
+            // Sizes are on the card, so one tap is enough. Dishes with extra choices open a small window.
+            if (!off && sizes.length > 1 && !it.addonGroups.length)
+              return (
+                <div key={it.id} className={box} data-testid={`pos-item-${it.id}`}>
+                  {top}
+                  <span className="mt-auto grid grid-cols-2 gap-1 p-1.5">
+                    {sizes.map((v) => (
+                      <button key={v.id} type="button" data-testid={`pos-size-${v.id}`} onClick={() => tap(it, v.id)} className="min-h-11 rounded-md bg-secondary px-1.5 py-1 text-left text-[13px] leading-tight transition hover:bg-primary hover:text-primary-foreground active:scale-[0.98]">
+                        <span className="block">{v.name}</span><span className="block whitespace-nowrap font-semibold tabular-nums">{pkr(v.price)}</span>
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              );
+            return (
+              <button key={it.id} type="button" disabled={Boolean(off)} data-testid={`pos-item-${it.id}`} onClick={() => tap(it)} className={cn(box, "transition hover:border-primary active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:border-border")}>
+                {top}
+                <span className="mt-auto flex w-full flex-wrap items-center justify-between gap-x-2 px-2 py-1.5 text-sm">
+                  <span className="whitespace-nowrap font-semibold tabular-nums text-primary">{sizes.length > 1 ? "From " : ""}{pkr(sizes[0]?.price ?? it.price)}</span>
+                  <span className="text-xs text-muted-foreground">{off ?? (it.addonGroups.length ? "Choose" : "")}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* The order, always on the left */}
+      <aside ref={ticket} id="pos-ticket" className="order-4 flex min-h-0 scroll-mt-20 flex-col rounded-xl border bg-card overflow-hidden md:order-none md:col-start-1 md:row-span-2 md:row-start-1">
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-3 short:py-2">
           <h2 className="font-semibold" data-testid="pos-place">{place}</h2>
           {lines.length > 0 && <button type="button" onClick={() => confirm("Remove all dishes from this order?") && setLines([])} className="text-sm text-muted-foreground hover:text-destructive">Clear</button>}
         </div>
 
-        <div className="min-h-32 flex-1 divide-y overflow-y-auto">
+        {problem && (
+          <div role="alert" className="flex items-start gap-2 border-b border-red-300 bg-red-50 px-4 py-2 text-sm text-red-900" data-testid="pos-problem">
+            <div className="flex-1"><p className="font-semibold">{problem.title}</p><p>{problem.text}</p></div>
+            <button type="button" aria-label="Close message" onClick={() => setProblem(null)} className="-mr-2 grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
+          </div>
+        )}
+        {tableOrder && (
+          <div className="border-b border-yellow-300 bg-yellow-50 px-4 py-2 text-sm text-yellow-950" data-testid="pos-busy-note">
+            <p>{separate ? "New order with its own bill." : `Goes on the open order, ${pkr(tableOrder.grandTotal)} so far.`}</p>
+            <button type="button" className="py-1 font-semibold underline" onClick={() => setSeparate(!separate)}>{separate ? "Add to the open order instead" : "Make a separate bill instead"}</button>
+          </div>
+        )}
+        {otherOpen.length > 0 && (
+          <div className="border-b px-4 py-2">
+            <select aria-label="New order, or add to an open one" value={addToId} onChange={(e) => setAddToId(Number(e.target.value))} data-testid="select-pos-append-order" className="h-10 w-full rounded-lg border bg-background px-2 text-sm">
+              <option value={0}>New order</option>
+              {otherOpen.map((o) => <option key={o.id} value={o.id}>Add to {o.orderNumber}, {o.customerName}</option>)}
+            </select>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 divide-y overflow-y-auto">
           {!lines.length && (
             <div className="space-y-3 p-6 text-center text-sm text-muted-foreground">
               {lastOrder && (
@@ -441,7 +480,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
             </div>
           )}
           {lines.map((l) => (
-            <div key={l.key} className="space-y-2 px-4 py-3" data-testid="pos-line">
+            <div key={l.key} className="space-y-1.5 px-4 py-2.5" data-testid="pos-line">
               <div className="flex justify-between gap-3">
                 <div className="min-w-0 text-sm">
                   <p className="font-semibold leading-snug">{l.name}</p>
@@ -468,12 +507,26 @@ function TakeOrder({ branchId }: { branchId: number }) {
               )}
             </div>
           ))}
-        </div>
-
-        <div className="space-y-3 border-t p-4">
+          {lines.length > 0 && (
+            <div className="space-y-2 px-4 py-3">
+          {lines.length > 0 && !addTo && type === "dine_in" && (
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name (optional)" className="h-10" data-testid="pos-name" />
+          )}
           {lines.length > 0 && addTo?.orderType === "dine_in" && (
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={pack} onChange={(e) => setPack(e.target.checked)} /> Pack these dishes to take away</label>
           )}
+          {lines.length > 0 && !addTo && (charges.tax > 0 || charges.service > 0 || fee > 0) && (
+            <div className="space-y-0.5 text-sm text-muted-foreground">
+              {([["Dishes", subtotal], ["Tax", charges.tax], ["Service", charges.service], ["Delivery", fee]] as const).map(([k, v]) => v > 0 && <div key={k} className="flex justify-between"><span>{k}</span><span className="tabular-nums">{pkr(v)}</span></div>)}
+            </div>
+          )}
+          {lines.length > 0 && !addTo && type === "dine_in" && <p className="text-xs text-muted-foreground">The guest pays later, with the bill.</p>}
+          {lines.length > 0 && !addTo && type === "pickup" && <p className="text-xs text-muted-foreground">{pay === "cash_at_restaurant" ? "Take the cash now. The order is saved as paid." : "Confirm the payment in Orders when it arrives."}</p>}
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 space-y-2 border-t p-3">
           {lines.length > 0 && !addTo && type !== "dine_in" && pays.length > 1 && (
             <div className="space-y-1.5">
               <p className="text-sm font-medium">{type === "pickup" ? "How is the guest paying?" : "How will the guest pay?"}</p>
@@ -482,15 +535,8 @@ function TakeOrder({ branchId }: { branchId: number }) {
               </div>
             </div>
           )}
-          {lines.length > 0 && !addTo && (charges.tax > 0 || charges.service > 0 || fee > 0) && (
-            <div className="space-y-0.5 text-sm text-muted-foreground">
-              {([["Dishes", subtotal], ["Tax", charges.tax], ["Service", charges.service], ["Delivery", fee]] as const).map(([k, v]) => v > 0 && <div key={k} className="flex justify-between"><span>{k}</span><span className="tabular-nums">{pkr(v)}</span></div>)}
-            </div>
-          )}
           <div className="flex items-baseline justify-between font-bold"><span>{addTo ? "To add" : "Total"}</span><span className="text-xl tabular-nums" data-testid="pos-total">{pkr(total)}</span></div>
-          {lines.length > 0 && !addTo && type === "dine_in" && <p className="text-xs text-muted-foreground">The guest pays later, with the bill.</p>}
-          {lines.length > 0 && !addTo && type === "pickup" && <p className="text-xs text-muted-foreground">{pay === "cash_at_restaurant" ? "Take the cash now. The order is saved as paid." : "Confirm the payment in Orders when it arrives."}</p>}
-          <Button className="h-auto min-h-14 w-full whitespace-normal text-base font-bold" variant={missing ? "outline" : "default"} disabled={sending} onClick={send} data-testid="button-pos-submit">
+          <Button className="h-auto min-h-14 short:min-h-12 w-full whitespace-normal text-base font-bold" variant={missing ? "outline" : "default"} disabled={sending} onClick={send} data-testid="button-pos-submit">
             {sending ? "Sending..." : missing ? missing[0] : addTo ? "Add to order" : "Send to kitchen"}
           </Button>
         </div>
@@ -498,7 +544,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
 
       {/* Phones and small tablets: the order is below the dishes, so keep it one tap away. */}
       {lines.length > 0 && !ticketSeen && (
-        <button type="button" data-testid="pos-see-order" onClick={() => goTo("pos-ticket")} className="fixed inset-x-3 bottom-3 z-20 flex items-center justify-between rounded-xl bg-primary px-5 py-4 font-bold text-primary-foreground shadow-lg lg:hidden">
+        <button type="button" data-testid="pos-see-order" onClick={() => goTo("pos-ticket")} className="fixed inset-x-3 bottom-3 z-20 flex items-center justify-between rounded-xl bg-primary px-5 py-4 font-bold text-primary-foreground shadow-lg md:hidden">
           <span>{count} {count === 1 ? "dish" : "dishes"}</span><span>See order · {pkr(total)}</span>
         </button>
       )}

@@ -3,6 +3,8 @@
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
+/* Small tablets and laptops, where height is precious. */
+@custom-variant short (@media (max-height: 740px));
 
 @theme inline {
   --color-background: hsl(var(--background));

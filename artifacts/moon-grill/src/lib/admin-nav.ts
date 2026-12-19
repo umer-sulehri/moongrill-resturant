@@ -21,7 +21,7 @@ export const GROUPS = ["Daily work", "Kitchen stock", "Staff and money", "Settin
 
 export const NAV: NavItem[] = [
   { href: "/admin", l: "Home", i: LayoutDashboard, perm: "dashboard.view", group: "Daily work", what: "Today at a glance", steps: ["Tap a button for the job you want to do.", "Look below it for today's numbers."] },
-  { href: "/admin/pos", l: "Take an order", i: Calculator, perm: "pos.use", group: "Daily work", what: "Dine-in, takeaway or phone order", steps: ["Choose Dine-in, Takeaway or Delivery. For dine-in, tap the table.", "Tap the dishes.", "Press Send to kitchen."] },
+  { href: "/admin/pos", l: "Take an order", i: Calculator, perm: "pos.use", group: "Daily work", what: "Dine-in, takeaway or phone order", steps: ["Tap the table at the bottom, or Takeaway or Delivery.", "Tap a part of the menu, then the dishes.", "Press Send to kitchen."] },
   { href: "/admin/orders", l: "Orders", i: ClipboardList, perm: "orders.view", group: "Daily work", what: "See, accept and finish orders", steps: ["Tap an order to open it.", "Press Accept for a new order.", "Check the payment, then press the next button until it is completed."] },
   { href: "/admin/kitchen", l: "Kitchen", i: ChefHat, perm: "kitchen.view", group: "Daily work", what: "What to cook now", steps: ["The oldest order is the most urgent. Red means late.", "Press Start cooking.", "Press All ready when the order is done."] },
   { href: "/admin/billing", l: "Bills", i: Receipt, perm: "orders.view", group: "Daily work", what: "Make, print and settle bills", steps: ["Find the order.", "Make the bill and print it.", "Take the money and mark it paid."] },

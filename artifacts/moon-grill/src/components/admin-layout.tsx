@@ -133,12 +133,15 @@ export function AdminLayout({
   children,
   requireBranch,
   requiredPermission,
+  fullScreen,
 }: {
   title: string;
   actions?: ReactNode;
   children: ReactNode;
   requireBranch?: boolean;
   requiredPermission?: string;
+  /** Everything on one screen: the side menu waits behind the menu button. */
+  fullScreen?: boolean;
 }) {
   const [loc, nav] = useLocation();
   const qc = useQueryClient();
@@ -313,24 +316,24 @@ export function AdminLayout({
 
   const scoped = branches?.find((b) => b.id === scope);
   return (
-    <div className="min-h-[100dvh] flex bg-[hsl(40_38%_95%)] text-[14px]">
-      <div className="hidden lg:block sticky top-0 h-[100dvh] no-print">{side}</div>
+    <div className={cn("min-h-[100dvh] flex bg-[hsl(40_38%_95%)] text-[14px]", fullScreen && "md:h-[100dvh]")}>
+      {!fullScreen && <div className="hidden lg:block sticky top-0 h-[100dvh] no-print">{side}</div>}
       {open && (
-        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+        <div className={cn("fixed inset-0 z-50 flex no-print", !fullScreen && "lg:hidden")}>
           <div className="h-full">{side}</div>
           <button className="flex-1 bg-foreground/30" onClick={() => setOpen(false)} aria-label="Close menu" />
         </div>
       )}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="h-16 sticky top-0 z-30 bg-card/90 backdrop-blur border-b px-4 sm:px-6 flex items-center gap-3 no-print">
-          <button className="lg:hidden" aria-label="Open menu" onClick={() => setOpen(true)}>
+          <button className={cn("-m-2 p-2", !fullScreen && "lg:hidden")} aria-label="Open menu" onClick={() => setOpen(true)}>
             {open ? <X /> : <MenuIcon />}
           </button>
           <div className="min-w-0">
             <h1 className="font-display text-2xl leading-none truncate">{title}</h1>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">{scoped ? scoped.name : "All branches"} · {user.fullName}</p>
           </div>
-          <div className="ml-auto flex items-center gap-2">{actions}</div>
+          <div id="page-actions" className="ml-auto flex items-center gap-2">{actions}</div>
         </header>
         {previewing && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 sm:px-6 no-print" data-testid="banner-preview">
@@ -338,8 +341,8 @@ export function AdminLayout({
             <button onClick={() => setActiveRoleSlug(user.roleSlug)} className="font-semibold underline">Back to my own view</button>
           </div>
         )}
-        <main className="flex-1 p-4 sm:p-6">
-          {page && allowedOnCurrentPage && <HowTo key={page.href} path={page.href} steps={page.steps} />}
+        <main className={cn("flex-1", fullScreen ? "min-h-0 p-3 md:overflow-y-auto" : "p-4 sm:p-6")}>
+          {page && allowedOnCurrentPage && !fullScreen && <HowTo key={page.href} path={page.href} steps={page.steps} />}
           {!allowedOnCurrentPage ? (
             <div className="max-w-lg mx-auto mt-16 text-center rounded-2xl border bg-card p-10">
               <Lock className="h-10 w-10 mx-auto text-primary" />
