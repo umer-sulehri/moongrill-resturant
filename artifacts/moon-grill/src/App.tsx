@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -13,28 +13,31 @@ import Track from '@/pages/track';
 import Reservations from '@/pages/reservations';
 import About from '@/pages/about';
 import Contact from '@/pages/contact';
-import Dashboard from '@/pages/admin/dashboard';
-import AdminOrders from '@/pages/admin/orders';
-import POS from '@/pages/admin/pos';
-import Kitchen from '@/pages/admin/kitchen';
-import MenuCMS from '@/pages/admin/menu-cms';
-import Branches from '@/pages/admin/branches';
-import AdminReservations from '@/pages/admin/reservations';
-import DeliveryPage from '@/pages/admin/delivery';
-import CMS from '@/pages/admin/cms';
-import InventoryPage from '@/pages/admin/inventory';
-import RecipesPage from '@/pages/admin/recipes';
-import PurchasingPage from '@/pages/admin/purchasing';
-import EmployeesPage from '@/pages/admin/employees';
-import FinancePage from '@/pages/admin/finance';
-import RolesPage from '@/pages/admin/roles';
-import BillingPage from '@/pages/admin/billing';
+
+// Guests never download the staff pages.
+const Dashboard = lazy(() => import('@/pages/admin/dashboard'));
+const AdminOrders = lazy(() => import('@/pages/admin/orders'));
+const POS = lazy(() => import('@/pages/admin/pos'));
+const Kitchen = lazy(() => import('@/pages/admin/kitchen'));
+const MenuCMS = lazy(() => import('@/pages/admin/menu-cms'));
+const Branches = lazy(() => import('@/pages/admin/branches'));
+const AdminReservations = lazy(() => import('@/pages/admin/reservations'));
+const DeliveryPage = lazy(() => import('@/pages/admin/delivery'));
+const CMS = lazy(() => import('@/pages/admin/cms'));
+const InventoryPage = lazy(() => import('@/pages/admin/inventory'));
+const RecipesPage = lazy(() => import('@/pages/admin/recipes'));
+const PurchasingPage = lazy(() => import('@/pages/admin/purchasing'));
+const EmployeesPage = lazy(() => import('@/pages/admin/employees'));
+const FinancePage = lazy(() => import('@/pages/admin/finance'));
+const RolesPage = lazy(() => import('@/pages/admin/roles'));
+const BillingPage = lazy(() => import('@/pages/admin/billing'));
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, refetchOnWindowFocus: false } } });
 
 function Router() {
   return (
     <RoutedErrorBoundary>
+      <Suspense fallback={<div className="grid min-h-[100dvh] place-items-center text-sm text-muted-foreground">Loading...</div>}>
       <Switch>
         <Route path="/" component={Home} />
         <Route path="/menu" component={MenuPage} />
@@ -62,6 +65,7 @@ function Router() {
         <Route path="/admin/billing" component={BillingPage} />
         <Route component={NotFound} />
       </Switch>
+      </Suspense>
     </RoutedErrorBoundary>
   );
 }
