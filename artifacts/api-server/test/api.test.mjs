@@ -214,6 +214,15 @@ test("the kitchen sees each dish's progress but cannot complete or cancel", asyn
   assert.equal(await set("cancelled", "chef1"), 403);
   assert.equal(await set("completed", "cashier1"), 200);
   assert.equal(await set("pending", "cashier1"), 400);
+  const bump = (kitchenStatus) => api("POST", `/orders/${body.id}/items/bump`, { kitchenStatus }, "chef1").then((r) => r.status);
+  assert.equal(await bump("anything"), 400);
+  assert.equal(await bump("ready"), 409, "a finished order stays finished");
+});
+
+test("counter takeaway is paid, table and delivery orders are not paid yet", async () => {
+  const pos = (extra) => api("POST", "/orders", order({ channel: "pos", paymentMethod: "cash_at_restaurant", ...extra }), "cashier1").then((r) => r.body.paymentStatus);
+  assert.equal(await pos({ orderType: "pickup" }), "verified");
+  assert.equal(await pos({ orderType: "dine_in", tableNumber: "T-01" }), "unpaid");
 });
 
 test("bookings: no past dates, no overbooking", async () => {

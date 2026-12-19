@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, desc, inArray, and } from "drizzle-orm";
+import { eq, ne, desc, inArray, and } from "drizzle-orm";
 import {
   db,
   branchesTable,
@@ -286,7 +286,8 @@ router.post("/orders", async (req: Request, res: Response) => {
       } else {
         paymentStatus = "unpaid";
       }
-    } else if (channel === "pos") {
+    } else if (channel === "pos" && d.orderType === "pickup") {
+      // Takeaway is paid at the counter. Dine-in pays with the bill, delivery pays the rider.
       paymentStatus = "verified";
     }
 
@@ -756,17 +757,39 @@ router.patch(
 router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
   try {
     const orderId = Number(req.params.id);
-    const nextKitchenStatus = String(req.body.kitchenStatus || "ready");
-    await db
-      .update(orderItemsTable)
-      .set({ kitchenStatus: nextKitchenStatus })
-      .where(eq(orderItemsTable.orderId, orderId));
-
-    if (nextKitchenStatus === "ready" || nextKitchenStatus === "preparing") {
-      await db
-        .update(ordersTable)
-        .set({ status: nextKitchenStatus, updatedAt: new Date() })
-        .where(eq(ordersTable.id, orderId));
+    const next = String(req.body.kitchenStatus || "ready");
+    if (!["queued", "preparing", "ready", "served"].includes(next)) {
+      res.status(400).json({ error: "Invalid kitchenStatus" });
+      return;
+    }
+    const open = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select({ status: ordersTable.status })
+        .from(ordersTable)
+        .where(eq(ordersTable.id, orderId))
+        .for("update");
+      // A finished, cancelled or dispatched order must not jump back to the kitchen.
+      if (!order || ["completed", "cancelled", "dispatched"].includes(order.status))
+        return false;
+      await tx
+        .update(orderItemsTable)
+        .set({ kitchenStatus: next })
+        .where(
+          and(
+            eq(orderItemsTable.orderId, orderId),
+            ne(orderItemsTable.kitchenStatus, "voided"),
+          ),
+        );
+      if (next === "ready" || next === "preparing")
+        await tx
+          .update(ordersTable)
+          .set({ status: next, updatedAt: new Date() })
+          .where(eq(ordersTable.id, orderId));
+      return true;
+    });
+    if (!open) {
+      res.status(409).json({ error: "This order has already left the kitchen." });
+      return;
     }
     res.json({ ok: true });
   } catch (err) {
