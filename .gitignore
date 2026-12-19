@@ -54,3 +54,12 @@ Thumbs.db
 .cache/
 .local/
 /generated-artifacts/
+
+# Secrets, local uploads and backups
+.env
+.env.*
+!.env.example
+/uploads/
+*.dump
+*.sql.gz
+backups/
