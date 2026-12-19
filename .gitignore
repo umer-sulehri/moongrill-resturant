@@ -63,3 +63,6 @@ Thumbs.db
 *.dump
 *.sql.gz
 backups/
+
+# Desktop app installers (made with: cd desktop && npm run package)
+/desktop/release/

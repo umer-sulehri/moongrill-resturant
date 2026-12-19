@@ -1,0 +1,29 @@
+{
+  "name": "moon-grill-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Moon Grill staff system",
+  "author": "Moon Grill",
+  "main": "app/main.js",
+  "scripts": {
+    "package": "npx --yes electron-builder@26.18.1 --win nsis --mac dmg --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.moongrill.staff",
+    "productName": "Moon Grill",
+    "electronVersion": "45.8.1",
+    "files": ["app/**"],
+    "npmRebuild": false,
+    "directories": { "output": "release", "buildResources": "build" },
+    "win": { "icon": "build/icon.png" },
+    "nsis": {
+      "artifactName": "Moon-Grill-Windows.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "shortcutName": "Moon Grill"
+    },
+    "mac": { "icon": "build/icon.png", "category": "public.app-category.business", "identity": null },
+    "dmg": { "artifactName": "Moon-Grill-Mac.${ext}" }
+  }
+}

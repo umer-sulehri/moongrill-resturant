@@ -44,6 +44,16 @@ Each person signs in and sees only their own pages. Every page shows its steps a
 - **Approve a review:** Website, Reviews, *Approve & publish*.
 - **New staff member:** Staff logins, *Add staff login*.
 
+## Desktop app
+
+The app is a window to this same live system, so it needs this server to be running.
+
+1. Make the installers once, on a Mac: `cd desktop && npm run package`. They go in `desktop/release`, which Git ignores.
+2. The Super Admin downloads them from **Desktop app** and adds a desktop login for each person.
+3. On first open, type the server address shown on that page.
+
+Desktop logins work only in the app and website logins only in a browser. The installers are not signed, so Windows and Mac show a warning the first time.
+
 ## Commands
 
 | Command | What it does |

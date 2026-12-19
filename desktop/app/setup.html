@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'self'; form-action https://setup.invalid" />
+    <title>Moon Grill</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f7f3ec; color: #2b1d16; font: 16px/1.5 system-ui, sans-serif; }
+      form { width: 400px; padding: 36px; border: 1px solid #e6ddd0; border-radius: 24px; background: #fffdf9; text-align: center; box-shadow: 0 12px 32px #0001; }
+      img { width: 120px; }
+      h1 { margin: 12px 0 4px; font: 400 28px Georgia, serif; }
+      p { margin: 0 0 20px; color: #7a6a5e; font-size: 14px; }
+      input, button { box-sizing: border-box; width: 100%; padding: 13px 14px; border-radius: 12px; font: inherit; }
+      input { border: 1px solid #d9cdbd; background: #fff; }
+      button { margin-top: 12px; border: 0; background: #c24a1f; color: #fff; font-weight: 600; cursor: pointer; }
+      #problem { padding: 10px 12px; border: 1px solid #fecdd3; border-radius: 10px; background: #fff1f2; color: #be123c; }
+    </style>
+  </head>
+  <body>
+    <form action="https://setup.invalid/" method="get">
+      <img src="logo.png" alt="" />
+      <h1>Moon Grill</h1>
+      <p>Type the server address. The Super Admin can see it on the Desktop app page.</p>
+      <p id="problem" role="alert" hidden></p>
+      <input id="address" name="address" aria-label="Server address" placeholder="192.168.1.104:5173" autofocus required autocomplete="off" spellcheck="false" />
+      <button>Open</button>
+    </form>
+    <script src="setup.js"></script>
+  </body>
+</html>
