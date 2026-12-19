@@ -9,7 +9,7 @@ import { Minus, Plus, Trash2, Truck, ShoppingBag, UtensilsCrossed, Upload, Check
 import { SiteLayout, PageHead, useCurrentBranch } from "@/components/site-layout";
 import { useStore } from "@/lib/store";
 import { useFileUpload } from "@/lib/upload";
-import { img, pkr, uid, errMsg } from "@/lib/format";
+import { img, pkr, uid, errMsg, orderCharges } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { DishImage } from "@/components/dish-image";
@@ -46,8 +46,7 @@ export default function Checkout() {
   const zoneObj = branch?.deliveryZones.find((z) => z.name === zone);
   const deliveryFee = orderType === "delivery" ? zoneObj?.fee ?? 0 : 0;
   const disc = discount?.amount ?? 0;
-  const tax = Math.round(((subtotal - disc) * (branch?.taxRatePercent ?? 0)) / 100);
-  const service = orderType === "dine_in" ? Math.round(((subtotal - disc) * (branch?.serviceChargePercent ?? 0)) / 100) : 0;
+  const { tax, service } = orderCharges(branch, orderType, subtotal - disc);
   const total = subtotal - disc + tax + service + deliveryFee;
 
   const types = [

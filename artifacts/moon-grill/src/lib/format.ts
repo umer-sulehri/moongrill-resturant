@@ -91,3 +91,10 @@ export function errMsg(e: unknown): string {
 
 /** Today as YYYY-MM-DD on this device's clock. */
 export const todayLocal = () => new Date().toLocaleDateString("sv-SE");
+
+/** What the guest will pay, shown before ordering. The server works out the final total itself. */
+export function orderCharges(branch: { taxRatePercent: number; serviceChargePercent: number } | undefined, orderType: string, amount: number) {
+  const tax = Math.round((amount * (branch?.taxRatePercent ?? 0)) / 100);
+  const service = orderType === "dine_in" ? Math.round((amount * (branch?.serviceChargePercent ?? 0)) / 100) : 0;
+  return { tax, service, total: amount + tax + service };
+}
