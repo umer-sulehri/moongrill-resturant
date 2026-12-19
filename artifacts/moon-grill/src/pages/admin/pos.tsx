@@ -15,10 +15,10 @@ import { DishImage } from "@/components/dish-image";
 import { OrderActions, OrderSoFar } from "@/components/open-order";
 import { ItemCustomizer, type CustomizedLine } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
-import { useStaff } from "@/lib/staff";
+import { returningGuest } from "@/lib/guest";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
-import { pkr, uid, errMsg, orderCharges, orderLabel, STAGE, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
+import { pkr, uid, errMsg, orderCharges, orderLabel, ago, since, STAGE, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -32,14 +32,10 @@ const TYPES = [
 ] as const;
 const NOTES = ["Less spicy", "Extra spicy", "No onions"];
 const NO_TABLE = "-";
+/** After this many minutes a guest has waited too long. The kitchen screen turns red at the same time. */
+const LATE_MINUTES = 25;
 /** Each part of the menu keeps its own colour, so staff find it without reading. */
 const COLOURS = ["bg-[#9c3a1a]", "bg-[#3f6b35]", "bg-[#1f5f7a]", "bg-[#7a2e4d]", "bg-[#8a5a12]", "bg-[#4b4a8a]", "bg-[#a0352c]", "bg-[#2b6a5c]", "bg-[#6b4a2f]", "bg-[#5c3a7a]"];
-
-/** How long a table has been waiting, like "25 min" or "1h 10m". */
-function since(when: string) {
-  const min = Math.max(0, Math.floor((Date.now() - new Date(when).getTime()) / 60000));
-  return min < 1 ? "Now" : min < 60 ? `${min} min` : min < 1440 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${Math.floor(min / 1440)} d`;
-}
 
 /** A dish the branch does not sell this way, e.g. dine-in only. */
 const soldAs = (it: CustomerMenuItem, type: OrderType) =>
@@ -67,7 +63,9 @@ export default function POS() {
 function TakeOrder({ branchId }: { branchId: number }) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { user } = useStaff();
+  // Waiting times keep counting while nobody touches the screen.
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 20000); return () => clearInterval(t); }, []);
   // ?table=...&guest=...&phone=...&mode=takeaway when coming from Tables and bookings
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
 
@@ -273,27 +271,46 @@ function TakeOrder({ branchId }: { branchId: number }) {
     : type === "dine_in" ? (tableRow ? `Table ${tableRow.name}` : table === NO_TABLE ? "Dine-in, no table" : "Dine-in")
     : type === "pickup" ? "New takeaway" : "New delivery";
 
-  // The top line of the page: table, waiter, kind of order, time open.
+  // ── What needs attention now, at the top of the page ──────────────────────
   const [topBar, setTopBar] = useState<HTMLElement | null>(null);
   useEffect(() => setTopBar(document.getElementById("page-actions")), []);
-  const facts = [
-    type === "dine_in" ? ["Table", tableRow?.name ?? (table === NO_TABLE ? "No table" : "Not chosen")] : ["Number", addTo ? orderLabel(addTo) : "New"],
-    ["Waiter", (type === "dine_in" && tableRow?.waiterName) || user?.fullName.replace(/\s*\(.*/, "") || "None"],
-    ["Order", TYPES.find((t) => t.id === type)!.label],
-    ["Open for", addTo ? since(addTo.createdAt) : "New"],
+  const guest = returningGuest(addTo ? addTo.customerPhone : phone, orders, addTo?.id);
+  const isLate = (o: { status: string; createdAt: string }) => ["pending", "accepted", "preparing"].includes(o.status) && Date.now() - new Date(o.createdAt).getTime() >= LATE_MINUTES * 60000;
+  const oldestFirst = [...openOrders].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const ready = oldestFirst.filter((o) => o.status === "ready");
+  const cooking = oldestFirst.filter((o) => ["pending", "accepted", "preparing"].includes(o.status));
+  const unpaid = oldestFirst.filter((o) => o.paymentStatus !== "verified" && !(o.orderType === "delivery" && o.paymentMethod === "cod"));
+  // Each tap opens the next order of that list.
+  const openNext = (list: typeof openOrders) => {
+    const o = list[(list.findIndex((x) => x.id === addTo?.id) + 1) % list.length];
+    if (o) pick(o.orderType, o.orderType !== "dine_in" ? "" : tables.some((t) => t.name === o.tableNumber) ? o.tableNumber! : NO_TABLE, o.id);
+  };
+  const alerts = [
+    { id: "ready", title: "Ready to serve", text: ready.length ? `${ready.length}: ${orderLabel(ready[0])}` : "None", list: ready, tone: "border-emerald-400 bg-emerald-100 text-emerald-950" },
+    { id: "longest", title: "Waiting longest", text: cooking[0] ? `${orderLabel(cooking[0])}, ${since(cooking[0].createdAt)}` : "Nobody", list: cooking, tone: cooking[0] && isLate(cooking[0]) ? "border-red-400 bg-red-100 text-red-950" : "border-yellow-400 bg-yellow-100 text-yellow-950" },
+    { id: "unpaid", title: "Still to collect", text: unpaid.length ? `${pkr(unpaid.reduce((n, o) => n + o.grandTotal, 0))} (${unpaid.length})` : "Nothing", list: unpaid, tone: "border-amber-300 bg-amber-50 text-amber-950" },
   ];
+  const alertBar = (
+    <>
+      {guest && (
+        <div className="min-w-0 max-w-56 shrink-0 rounded-lg border border-purple-300 bg-purple-100 px-3 py-1 text-purple-950" data-testid="pos-top-guest">
+          <p className="text-[11px]">Returning guest</p>
+          <p className="truncate text-sm font-semibold">{guest.name}, visit {guest.visits + 1}</p>
+        </div>
+      )}
+      {alerts.map((a) => (
+        <button key={a.id} type="button" disabled={!a.list.length} onClick={() => openNext(a.list)} data-testid={`pos-alert-${a.id}`} className={cn("min-w-24 shrink-0 rounded-lg border px-3 py-1 text-left", a.list.length ? `${a.tone} hover:brightness-95` : "bg-card")}>
+          <span className={cn("block text-[11px]", !a.list.length && "text-muted-foreground")}>{a.title}</span>
+          <span className="block max-w-44 truncate text-sm font-semibold">{a.text}</span>
+        </button>
+      ))}
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-3 md:grid md:h-full md:min-h-[500px] md:grid-cols-[270px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)_auto_auto] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
-      {topBar && createPortal(
-        <dl className="hidden gap-2 md:flex" data-testid="pos-facts">
-          {facts.map(([k, v]) => (
-            <div key={k} className="min-w-20 max-w-40 rounded-lg border bg-card px-3 py-1">
-              <dt className="text-[11px] text-muted-foreground">{k}</dt>
-              <dd className="truncate text-sm font-semibold">{v}</dd>
-            </div>
-          ))}
-        </dl>, topBar)}
+      {topBar && createPortal(<div className="hidden gap-2 md:flex" data-testid="pos-alerts">{alertBar}</div>, topBar)}
+      <div className="-mx-3 flex gap-2 overflow-x-auto no-scrollbar px-3 md:hidden">{alertBar}</div>
 
       {/* Halls and tables, always at the bottom of the screen (at the top on a phone) */}
       <section id="pos-where" className="order-1 scroll-mt-20 space-y-2 rounded-xl border bg-card p-2.5 md:order-none md:col-span-2 md:row-start-3">
@@ -324,7 +341,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
             {listed.map((o) => (
               <button key={o.id} type="button" data-testid={`pos-open-${o.id}`} aria-pressed={addTo?.id === o.id} onClick={() => pick("dine_in", NO_TABLE, o.id)} className={cn("min-h-[52px] short:min-h-11 rounded-lg border px-1 text-center leading-tight", addTo?.id === o.id ? "border-primary bg-primary text-primary-foreground" : "border-yellow-400 bg-yellow-200 text-yellow-950")}>
                 <span className="block truncate text-xs font-bold">{orderLabel(o)}</span>
-                <span className="block text-[11px]">{since(o.createdAt)}</span>
+                <span className={cn("block text-[11px]", isLate(o) && addTo?.id !== o.id && "font-bold text-red-700")}>{since(o.createdAt)}</span>
               </button>
             ))}
             {shownTables.map((t) => {
@@ -343,7 +360,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
                     on ? "border-primary bg-primary text-primary-foreground" : guest ? "border-purple-300 bg-purple-200 text-purple-950" : busy ? "border-yellow-400 bg-yellow-200 text-yellow-950 hover:border-yellow-600" : "bg-background hover:border-primary")}
                 >
                   <span className="block truncate text-base font-bold">{t.name}</span>
-                  <span className="block text-[11px]">{guest ? "Booked" : shut ? "Closed" : open ? since(open.createdAt) : busy ? "Busy" : t.status === "cleaning" ? "Cleaning" : "Free"}</span>
+                  <span className={cn("block text-[11px]", open && isLate(open) && !on && "font-bold text-red-700")}>{guest ? "Booked" : shut ? "Closed" : open ? since(open.createdAt) : busy ? "Busy" : t.status === "cleaning" ? "Cleaning" : "Free"}</span>
                 </button>
               );
             })}
@@ -355,7 +372,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
             {listed.map((o) => (
               <button key={o.id} type="button" data-testid={`pos-open-${o.id}`} aria-pressed={addTo?.id === o.id} onClick={() => pick(type, "", o.id)}
                 className={cn("min-h-[60px] min-w-0 rounded-lg border px-2 py-1 text-left leading-tight", addTo?.id === o.id ? "border-primary bg-primary text-primary-foreground" : o.status === "ready" ? "border-emerald-400 bg-emerald-100 text-emerald-950" : o.status === "dispatched" ? "border-sky-300 bg-sky-100 text-sky-950" : "border-yellow-400 bg-yellow-100 text-yellow-950")}>
-                <span className="flex items-baseline justify-between gap-1"><b>{orderLabel(o)}</b><span className="shrink-0 text-[11px]">{since(o.createdAt)}</span></span>
+                <span className="flex items-baseline justify-between gap-1"><b>{orderLabel(o)}</b><span className={cn("shrink-0 text-[11px]", isLate(o) && addTo?.id !== o.id && "font-bold text-red-700")}>{ago(o.createdAt)}</span></span>
                 <span className="block truncate text-xs">{[o.customerName !== "Walk-in Guest" && o.customerName, o.deliveryAddress].filter(Boolean).join(", ") || "No name"}</span>
                 <span className="block truncate text-[11px]">{o.paymentStatus === "verified" ? "Paid" : "Not paid"}, {STAGE[o.status].toLowerCase()}</span>
               </button>
@@ -483,6 +500,23 @@ function TakeOrder({ branchId }: { branchId: number }) {
         )}
 
         <div className="min-h-0 flex-1 divide-y overflow-y-auto">
+          {guest && (
+            <div className="space-y-1.5 bg-purple-50 px-4 py-2.5 text-sm text-purple-950" data-testid="pos-guest-card">
+              <p className="font-semibold">{guest.name} has ordered {guest.visits === 1 ? "once" : `${guest.visits} times`} before</p>
+              <p>Last time {ago(guest.last.createdAt).toLowerCase()}, {pkr(guest.last.grandTotal)}.{guest.spent > 0 && ` Paid ${pkr(guest.spent)} in total.`}</p>
+              {!addTo && ((!name && guest.name !== "Guest") || (type === "delivery" && !addr && guest.lastDelivery)) && (
+                <button type="button" data-testid="pos-fill-guest" className="font-semibold underline" onClick={() => {
+                  if (!name && guest.name !== "Guest") setName(guest.name);
+                  if (type === "delivery" && !addr && guest.lastDelivery) { setAddr(guest.lastDelivery.deliveryAddress ?? ""); setZone(guest.lastDelivery.deliveryZone ?? ""); }
+                }}>{type === "delivery" && guest.lastDelivery ? "Use the same name and address" : "Use this name"}</button>
+              )}
+              {guest.usual.some((u) => items.some((i) => i.id === u.menuItemId && i.isAvailable)) && (
+                <div className="flex flex-wrap items-center gap-1.5"><span>Usually:</span>
+                  {guest.usual.map((u) => { const it = items.find((i) => i.id === u.menuItemId && i.isAvailable && soldAs(i, type)); return it && <button key={u.menuItemId} type="button" onClick={() => tap(it)} className="rounded-full border border-purple-300 bg-white px-2.5 py-1 text-xs font-medium hover:border-purple-600">+ {u.name}</button>; })}
+                </div>
+              )}
+            </div>
+          )}
           {!lines.length && !addTo && (
             <div className="space-y-3 p-6 text-center text-sm text-muted-foreground">
               {lastOrder && (

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ReceiptDialog, billReceipt, orderReceipt, type ReceiptData } from "@/components/receipt";
 import { erpApi } from "@/lib/erp-api";
 import { useStaff } from "@/lib/staff";
-import { errMsg, orderLabel, pkr, STAGE } from "@/lib/format";
+import { ago, errMsg, orderLabel, pkr, STAGE } from "@/lib/format";
 
 const CHARGES = ["Packing", "Service", "Decoration"];
 const PAY = [["cash", "Cash"], ["card", "Card"], ["bank_transfer", "Bank"], ["qr_payment", "QR"]] as const;
@@ -37,6 +37,7 @@ export function OrderSoFar({ order: o, warn }: { order: Order; warn: Warn }) {
           <span className="font-medium">{STAGE[o.status] ?? o.status}</span>
           <span className={o.paymentStatus === "verified" ? "font-semibold text-emerald-700" : "font-semibold text-amber-800"}>{o.paymentStatus === "verified" ? "Paid" : "Not paid"}</span>
         </div>
+        <p className="text-muted-foreground" data-testid="pos-ordered-at">Ordered {ago(o.createdAt).toLowerCase()}, at {new Date(o.createdAt).toLocaleTimeString([], { timeStyle: "short" })}</p>
         {guest ? (
           <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run.mutate(() => erpApi.setOrderGuest(o.id, guest), { onSuccess: () => setGuest(null) }); }}>
             <div className="grid grid-cols-2 gap-2">

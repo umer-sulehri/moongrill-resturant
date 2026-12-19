@@ -17,7 +17,7 @@ import { Pill } from "@/components/pill";
 import { ItemCustomizer } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
-import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, QUICK_EXTRA } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, ago, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -516,7 +516,7 @@ export default function AdminOrders() {
             {data?.length === 0 && <tr><td colSpan={7} className="p-12 text-center text-muted-foreground">No orders match these filters.</td></tr>}
             {data?.map((o) => (
               <tr key={o.id} onClick={() => setOpenId(o.id)} className="cursor-pointer hover:bg-secondary/40 transition-colors" data-testid={`row-order-${o.id}`}>
-                <td className="px-4 py-2.5"><p className="font-semibold">{orderLabel(o)}</p>{o.dailyNumber || o.tableNumber ? <p className="font-mono text-[11px] text-muted-foreground">{o.orderNumber}</p> : null}<p className="text-[11px] text-muted-foreground">{new Date(o.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {o.channel}</p></td>
+                <td className="px-4 py-2.5"><p className="font-semibold">{orderLabel(o)}</p>{o.dailyNumber || o.tableNumber ? <p className="font-mono text-[11px] text-muted-foreground">{o.orderNumber}</p> : null}<p className="text-[11px] text-muted-foreground">{["completed", "cancelled"].includes(o.status) ? "" : `${ago(o.createdAt)} · `}{new Date(o.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {o.channel}</p></td>
                 <td><p>{o.customerName}</p><p className="text-[11px] text-muted-foreground">{o.customerPhone}</p></td>
                 <td className="text-xs">{o.branchName}</td>
                 <td className="text-xs">

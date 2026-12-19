@@ -107,3 +107,14 @@ export function orderLabel(o: { orderType: string; orderNumber: string; tableNum
 
 /** Where an order is now, in words for the counter. */
 export const STAGE: Record<string, string> = { pending: "New, not accepted", accepted: "Waiting for kitchen", preparing: "Cooking", ready: "Ready", dispatched: "On the way" };
+
+/** How long since a moment, like "20 min", "1h 10m" or "3 days". */
+export function since(when: string) {
+  const min = Math.max(0, Math.floor((Date.now() - new Date(when).getTime()) / 60000));
+  if (min < 1) return "Now";
+  if (min < 60) return `${min} min`;
+  if (min < 1440) return `${Math.floor(min / 60)}h ${min % 60}m`;
+  const days = Math.floor(min / 1440);
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
+export const ago = (when: string) => (Date.now() - new Date(when).getTime() < 60000 ? "Just now" : `${since(when)} ago`);
