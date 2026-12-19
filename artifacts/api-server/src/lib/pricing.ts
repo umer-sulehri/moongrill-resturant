@@ -206,6 +206,9 @@ export function couponDiscount(
   return Math.min(amount, promo.maxDiscountAmount || amount, subtotal);
 }
 
+export const sumCharges = (charges: Array<{ amount: number }> = []) =>
+  charges.reduce((sum, c) => sum + c.amount, 0);
+
 export function orderTotals(
   branch: { taxRatePercent: number; serviceChargePercent: number } | undefined,
   order: {
@@ -213,6 +216,7 @@ export function orderTotals(
     subtotal: number;
     discountAmount: number;
     deliveryFee: number;
+    extraCharges?: Array<{ amount: number }>;
   },
 ) {
   const taxable = Math.max(0, order.subtotal - order.discountAmount);
@@ -225,7 +229,11 @@ export function orderTotals(
     taxAmount,
     serviceChargeAmount,
     grandTotal: money(
-      taxable + taxAmount + serviceChargeAmount + order.deliveryFee,
+      taxable +
+        taxAmount +
+        serviceChargeAmount +
+        order.deliveryFee +
+        sumCharges(order.extraCharges),
     ),
   };
 }

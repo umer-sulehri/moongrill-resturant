@@ -10,7 +10,11 @@ if (!process.env.DATABASE_URL) {
   );
 }
 
-export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// Times are read as UTC, so the database must write them as UTC too, whatever its own time zone is.
+export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  options: "-c timezone=UTC",
+});
 export const db = drizzle(pool, { schema });
 
 export * from "./schema";

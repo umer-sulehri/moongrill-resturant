@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { OrderChannel } from './orderChannel';
+import type { OrderExtraChargesItem } from './orderExtraChargesItem';
 import type { OrderItemSnapshot } from './orderItemSnapshot';
 import type { OrderOrderType } from './orderOrderType';
 import type { OrderPaymentMethod } from './orderPaymentMethod';
@@ -15,6 +16,8 @@ import type { OrderStatus } from './orderStatus';
 export interface Order {
   id: number;
   orderNumber: string;
+  /** @nullable */
+  dailyNumber?: number | null;
   branchId: number;
   branchName: string;
   channel: OrderChannel;
@@ -55,6 +58,7 @@ export interface Order {
   taxAmount: number;
   serviceChargeAmount: number;
   deliveryFee: number;
+  extraCharges?: OrderExtraChargesItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];
   createdAt: string;

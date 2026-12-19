@@ -29,6 +29,8 @@ export interface OrderCreateInput {
   deliveryZone?: string | null;
   /** @nullable */
   tableNumber?: string | null;
+  /** Takeaway only. The guest pays when they collect the food. */
+  payLater?: boolean;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */

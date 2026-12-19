@@ -98,6 +98,7 @@ export default function Track() {
                 {o.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span>- {pkr(o.discountAmount)}</span></div>}
                 {o.taxAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{pkr(o.taxAmount)}</span></div>}
                 {o.serviceChargeAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Service</span><span>{pkr(o.serviceChargeAmount)}</span></div>}
+                {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
                 {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
                 <div className="flex justify-between font-display text-xl pt-2 border-t"><span>Total</span><span className="text-primary">{pkr(o.grandTotal)}</span></div>
                 <div className="pt-3 border-t mt-3"><p className="text-muted-foreground">Payment</p><p className="font-medium">{METHOD_LABEL[o.paymentMethod]}</p>{o.paymentVerificationNote && <p className="text-xs text-muted-foreground mt-1">{o.paymentVerificationNote}</p>}</div>

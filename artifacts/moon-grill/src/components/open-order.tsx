@@ -1,0 +1,163 @@
+import { useState } from "react";
+import { Link } from "wouter";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, Receipt as ReceiptIcon, X } from "lucide-react";
+import { getListOrdersQueryKey, getListTablesQueryKey, useUpdateOrderStatus, type Branch, type Order } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ReceiptDialog, billReceipt, orderReceipt, type ReceiptData } from "@/components/receipt";
+import { erpApi } from "@/lib/erp-api";
+import { useStaff } from "@/lib/staff";
+import { errMsg, orderLabel, pkr, STAGE } from "@/lib/format";
+
+const CHARGES = ["Packing", "Service", "Decoration"];
+const PAY = [["cash", "Cash"], ["card", "Card"], ["bank_transfer", "Bank"], ["qr_payment", "QR"]] as const;
+type Warn = (title: string, text: string) => void;
+
+function useOrderChange(warn: Warn) {
+  const qc = useQueryClient();
+  const refresh = () => Promise.all([getListOrdersQueryKey(), getListTablesQueryKey(), ["erp", "billing"]].map((queryKey) => qc.invalidateQueries({ queryKey })));
+  const run = useMutation({
+    mutationFn: async (work: () => Promise<unknown>) => { await work(); await refresh(); },
+    onError: (e) => { warn("Not saved", errMsg(e)); refresh(); },
+  });
+  return { run, refresh };
+}
+
+/** What was already ordered: guest, dishes and charges. */
+export function OrderSoFar({ order: o, warn }: { order: Order; warn: Warn }) {
+  const { run } = useOrderChange(warn);
+  const known = o.customerName !== "Walk-in Guest";
+  const [guest, setGuest] = useState<{ name: string; phone: string } | null>(null);
+  const phone = o.customerPhone === "00000" ? "" : o.customerPhone;
+  return (
+    <div data-testid="pos-so-far">
+      <div className="space-y-2 bg-secondary/40 px-4 py-2.5 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium">{STAGE[o.status] ?? o.status}</span>
+          <span className={o.paymentStatus === "verified" ? "font-semibold text-emerald-700" : "font-semibold text-amber-800"}>{o.paymentStatus === "verified" ? "Paid" : "Not paid"}</span>
+        </div>
+        {guest ? (
+          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run.mutate(() => erpApi.setOrderGuest(o.id, guest), { onSuccess: () => setGuest(null) }); }}>
+            <div className="grid grid-cols-2 gap-2">
+              <Input autoFocus aria-label="Guest name" placeholder="Name" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} className="h-10" data-testid="pos-edit-name" />
+              <Input aria-label="Phone" type="tel" placeholder="Phone" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value })} className="h-10" data-testid="pos-edit-phone" />
+            </div>
+            <div className="flex gap-2"><Button size="sm" disabled={run.isPending}>Save</Button><Button size="sm" type="button" variant="ghost" onClick={() => setGuest(null)}>Cancel</Button></div>
+          </form>
+        ) : (
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              {(known || phone) && <p className="truncate">{[known && o.customerName, phone].filter(Boolean).join(", ")}</p>}
+              {o.deliveryAddress && <p className="text-muted-foreground">{[o.deliveryAddress, o.deliveryZone].filter(Boolean).join(", ")}</p>}
+            </div>
+            <button type="button" data-testid="pos-edit-guest" onClick={() => setGuest({ name: known ? o.customerName : "", phone })} className="shrink-0 font-medium text-primary hover:underline">{known || phone ? "Change" : "+ Name or phone"}</button>
+          </div>
+        )}
+      </div>
+      <p className="px-4 pt-2.5 text-sm font-semibold">Already ordered</p>
+      <ul className="space-y-1.5 px-4 py-2 text-sm">
+        {o.items.map((i) => {
+          const note = (i.specialInstructions ?? "").replace("[ADDED ITEM]", "").replace("[TAKE AWAY PARCEL]", "Pack to take away.").trim();
+          return (
+            <li key={i.id} className="flex justify-between gap-3">
+              <span><b className="tabular-nums">{i.quantity} x</b> {i.itemName}{i.variantName ? `, ${i.variantName}` : ""}{note && <span className="block text-xs text-muted-foreground">{note}</span>}</span>
+              <span className="shrink-0 tabular-nums">{pkr(i.lineTotal)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <ul className="space-y-1 border-t border-dashed px-4 py-2 text-sm text-muted-foreground">
+        {([["Discount", -o.discountAmount], ["Tax", o.taxAmount], ["Service", o.serviceChargeAmount], ["Delivery", o.deliveryFee]] as const).map(([k, v]) => v !== 0 && <li key={k} className="flex justify-between"><span>{k}</span><span className="tabular-nums">{pkr(v)}</span></li>)}
+        {(o.extraCharges ?? []).map((c) => (
+          <li key={c.id} className="flex items-center justify-between gap-2 text-foreground" data-testid="pos-charge">
+            <span>{c.name}</span>
+            <span className="flex items-center gap-1 tabular-nums">{pkr(c.amount)}
+              {o.paymentStatus !== "verified" && <button type="button" aria-label={`Remove ${c.name}`} disabled={run.isPending} onClick={() => run.mutate(() => erpApi.removeOrderCharge(o.id, c.id))} className="grid h-8 w-8 place-items-center text-muted-foreground hover:text-destructive"><X className="h-4 w-4" /></button>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {o.paymentStatus !== "verified" && o.paymentVerificationNote && <p className="mx-4 mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{o.paymentVerificationNote}</p>}
+    </div>
+  );
+}
+
+/** Receipt, extra charges, payment and finishing, for an order that is open. */
+export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
+  order: Order; branch?: Branch; warn: Warn; adding: boolean; onFinished: (text: string) => void;
+}) {
+  const { can } = useStaff();
+  const { run, refresh } = useOrderChange(warn);
+  const status = useUpdateOrderStatus();
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [form, setForm] = useState<"charge" | "pay" | null>(null);
+  const [what, setWhat] = useState("");
+  const [amount, setAmount] = useState("");
+
+  const paid = o.paymentStatus === "verified";
+  const riderCash = o.orderType === "delivery" && o.paymentMethod === "cod";
+  const busy = run.isPending || status.isPending;
+
+  const takeMoney = (method: string) =>
+    run.mutate(async () => {
+      // The amount on this screen is sent too, so a dish added by someone else is never missed.
+      const bill = await erpApi.createBill({ orderId: o.id, paymentMethod: method, amountPaid: o.grandTotal });
+      setForm(null);
+      setReceipt(billReceipt(bill));
+    });
+  const move = (next: "accepted" | "completed", done?: string) =>
+    status.mutate({ id: o.id, data: { status: next } }, {
+      onSuccess: () => { refresh(); if (done) onFinished(done); },
+      onError: (e) => warn("Not saved", errMsg(e)),
+    });
+  const finish = () => {
+    if (["accepted", "preparing"].includes(o.status) && !confirm("The kitchen has not marked this order ready. Finish it anyway?")) return;
+    move("completed", `${orderLabel(o)} is finished`);
+  };
+
+  return (
+    <div className="space-y-2" data-testid="pos-order-actions">
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="outline" className="h-10" onClick={() => setReceipt(orderReceipt(o, branch))} data-testid="pos-receipt"><ReceiptIcon className="mr-1.5 h-4 w-4" /> Receipt</Button>
+        <Button type="button" variant="outline" className="h-10" aria-expanded={form === "charge"} onClick={() => setForm(form === "charge" ? null : "charge")} data-testid="pos-add-charge"><Plus className="mr-1.5 h-4 w-4" /> Add charge</Button>
+      </div>
+
+      {form === "charge" && (
+        <form className="space-y-2 rounded-lg border p-2" onSubmit={(e) => { e.preventDefault(); run.mutate(() => erpApi.addOrderCharge(o.id, { name: what, amount: Number(amount) }), { onSuccess: () => { setWhat(""); setAmount(""); setForm(null); } }); }}>
+          <div className="flex flex-wrap gap-1.5">{CHARGES.map((c) => <button key={c} type="button" onClick={() => setWhat(c)} className="rounded-full border px-3 py-1.5 text-xs hover:border-primary">{c}</button>)}</div>
+          <div className="grid grid-cols-[1fr_88px_auto] gap-2">
+            <Input aria-label="What is it for?" placeholder="What is it for?" value={what} onChange={(e) => setWhat(e.target.value)} className="h-10" data-testid="pos-charge-name" />
+            <Input aria-label="Amount in rupees" type="number" inputMode="numeric" min={1} placeholder="Rs." value={amount} onChange={(e) => setAmount(e.target.value)} className="h-10" data-testid="pos-charge-amount" />
+            <Button className="h-10" disabled={busy || !what.trim() || !(Number(amount) > 0)} data-testid="pos-charge-save">Add</Button>
+          </div>
+        </form>
+      )}
+
+      {!adding && (
+        <>
+          <div className="flex items-baseline justify-between font-bold"><span>Total</span><span className="text-xl tabular-nums" data-testid="pos-order-total">{pkr(o.grandTotal)}</span></div>
+          {form === "pay" ? (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">You received {pkr(o.grandTotal)} by:</p>
+              <div className="grid grid-cols-4 gap-1.5">{PAY.map(([id, l]) => <Button key={id} type="button" className="h-12 px-1" disabled={busy} onClick={() => takeMoney(id)} data-testid={`pos-paid-${id}`}>{l}</Button>)}</div>
+              <button type="button" onClick={() => setForm(null)} className="w-full py-1 text-sm text-muted-foreground">Not yet</button>
+            </div>
+          ) : o.status === "pending" ? (
+            can("orders.manage") && <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={() => move("accepted")} data-testid="pos-accept">Accept and send to kitchen</Button>
+          ) : !paid && !riderCash ? (
+            <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={() => setForm("pay")} data-testid="pos-take-payment">Take payment</Button>
+          ) : o.orderType === "delivery" ? (
+            <>
+              {!paid && <p className="text-sm text-muted-foreground">The rider collects the cash.</p>}
+              <Link href="/admin/delivery" className="grid h-12 w-full place-items-center rounded-md bg-primary text-base font-bold text-primary-foreground">Choose a rider</Link>
+            </>
+          ) : can("orders.manage") && (
+            <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={finish} data-testid="pos-finish">{o.orderType === "pickup" ? "Guest collected it" : "Guest left, finish"}</Button>
+          )}
+        </>
+      )}
+      {receipt && <ReceiptDialog data={receipt} onClose={() => setReceipt(null)} />}
+    </div>
+  );
+}

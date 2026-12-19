@@ -23,7 +23,13 @@ import { deductRecipeStockForOrder } from "./inventory";
 import { can } from "../lib/session";
 import { HttpError } from "../lib/httpError";
 import { nowInPakistan } from "../lib/bookings";
-import { changeOrderStatus, seatTableForOrder } from "../lib/orderEffects";
+import {
+  CLOSED_STATUSES,
+  changeOrderStatus,
+  moreToPay,
+  nextDailyNumber,
+  seatTableForOrder,
+} from "../lib/orderEffects";
 import {
   couponDiscount,
   money,
@@ -84,6 +90,7 @@ function forCustomer(order: ReturnType<typeof formatOrder>) {
     receiptUrl: null,
     transactionRef: null,
     deliveryRiderId: null,
+    extraCharges: order.extraCharges.map(({ id, name, amount }) => ({ id, name, amount })),
   };
 }
 
@@ -288,8 +295,8 @@ router.post("/orders", async (req: Request, res: Response) => {
       } else {
         paymentStatus = "unpaid";
       }
-    } else if (channel === "pos" && d.orderType === "pickup") {
-      // Takeaway is paid at the counter. Dine-in pays with the bill, delivery pays the rider.
+    } else if (channel === "pos" && d.orderType === "pickup" && !d.payLater) {
+      // Takeaway is paid at the counter, unless the guest pays when collecting. Dine-in pays with the bill, delivery pays the rider.
       paymentStatus = "verified";
     }
 
@@ -316,9 +323,13 @@ router.post("/orders", async (req: Request, res: Response) => {
         deliveryFee,
       });
 
+      // A table has its own name, so only the other orders need a number to call out.
+      const atTable = d.orderType === "dine_in" && d.tableNumber && d.tableNumber !== "Walk-in";
+      const dailyNumber = atTable ? null : await nextDailyNumber(tx, branch.id, d.orderType);
       const [createdOrder] = await tx
         .insert(ordersTable)
         .values({
+          dailyNumber,
           orderNumber: newOrderNumber(),
           idempotencyKey: d.idempotencyKey ?? null,
           branchId: branch.id,
@@ -457,7 +468,6 @@ router.post("/orders/:id/items", async (req: Request, res: Response) => {
       await tx.insert(orderItemsTable).values(lines);
       const subtotal = money(order.subtotal + added);
       const totals = orderTotals(branch, { ...order, subtotal });
-      const wasPaid = order.paymentStatus === "verified";
       const [row] = await tx
         .update(ordersTable)
         .set({
@@ -467,12 +477,7 @@ router.post("/orders/:id/items", async (req: Request, res: Response) => {
             order.status === "ready" || order.status === "dispatched"
               ? "preparing"
               : order.status,
-          ...(wasPaid
-            ? {
-                paymentStatus: "unpaid",
-                paymentVerificationNote: `${rupees(order.grandTotal)} was already paid. Collect ${rupees(totals.grandTotal - order.grandTotal)} more.`,
-              }
-            : {}),
+          ...moreToPay(order, totals.grandTotal),
           updatedAt: new Date(),
         })
         .where(eq(ordersTable.id, orderId))
@@ -500,6 +505,86 @@ router.post("/orders/:id/items", async (req: Request, res: Response) => {
     res.status(500).json({ error: "Failed to add items to order" });
   }
 });
+
+// ── Guest details and extra charges on an open order ────────────────────────
+/** Changes one open order with its row locked, and sends the fresh order back. */
+async function editOpenOrder(
+  req: Request,
+  res: Response,
+  change: (order: typeof ordersTable.$inferSelect) => Partial<typeof ordersTable.$inferInsert>,
+) {
+  try {
+    const updated = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, Number(req.params.id)))
+        .for("update");
+      if (!order) throw new HttpError(404, "Order not found");
+      if (CLOSED_STATUSES.includes(order.status))
+        throw new HttpError(409, `This order is already ${order.status} and cannot be changed.`);
+      const [row] = await tx
+        .update(ordersTable)
+        .set({ ...change(order), updatedAt: new Date() })
+        .where(eq(ordersTable.id, order.id))
+        .returning();
+      return row;
+    });
+    const [hydrated] = await hydrateOrders([updated]);
+    res.json(hydrated);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to change order");
+    res.status(500).json({ error: "Failed to change the order" });
+  }
+}
+
+router.patch("/orders/:id/guest", (req: Request, res: Response) =>
+  editOpenOrder(req, res, (order) => {
+    const name = String(req.body?.customerName ?? "").trim().slice(0, 100);
+    const phone = String(req.body?.customerPhone ?? "").trim().slice(0, 30);
+    if (order.orderType === "delivery" && phone.length < 5)
+      throw new HttpError(400, "A delivery needs a phone number.");
+    if (phone && phone.length < 5) throw new HttpError(400, "Please check the phone number.");
+    return { customerName: name || "Walk-in Guest", customerPhone: phone || "00000" };
+  }),
+);
+
+router.post("/orders/:id/charges", (req: Request, res: Response) =>
+  editOpenOrder(req, res, (order) => {
+    const name = String(req.body?.name ?? "").trim().slice(0, 60);
+    const amount = Number(req.body?.amount);
+    if (!name) throw new HttpError(400, "Write what the charge is for.");
+    if (!Number.isInteger(amount) || amount < 1 || amount > 1_000_000)
+      throw new HttpError(400, "Enter the amount in whole rupees.");
+    if (order.codHandedOver) throw new HttpError(409, "The cash for this order is already handed over.");
+    const grandTotal = money(order.grandTotal + amount);
+    return {
+      extraCharges: [
+        ...order.extraCharges,
+        { id: Math.max(0, ...order.extraCharges.map((c) => c.id)) + 1, name, amount, by: req.staff?.fullName ?? "Staff" },
+      ],
+      grandTotal,
+      ...moreToPay(order, grandTotal),
+    };
+  }),
+);
+
+router.delete("/orders/:id/charges/:chargeId", (req: Request, res: Response) =>
+  editOpenOrder(req, res, (order) => {
+    const charge = order.extraCharges.find((c) => c.id === Number(req.params.chargeId));
+    if (!charge) throw new HttpError(404, "This charge was already removed.");
+    if (order.paymentStatus === "verified")
+      throw new HttpError(409, "The guest has already paid this charge.");
+    return {
+      extraCharges: order.extraCharges.filter((c) => c !== charge),
+      grandTotal: money(order.grandTotal - charge.amount),
+    };
+  }),
+);
 
 // ── Public Order Tracking ───────────────────────────────────────────────────
 router.get(
@@ -692,6 +777,7 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
         return {
           orderId: o.id,
           orderNumber: o.orderNumber,
+          dailyNumber: o.dailyNumber,
           branchId: o.branchId,
           branchName: o.branchName,
           orderType: o.orderType,

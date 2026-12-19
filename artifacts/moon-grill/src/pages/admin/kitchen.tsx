@@ -8,7 +8,7 @@ import { AdminLayout } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { useAdminScope } from "@/lib/store";
 import { opsApi } from "@/lib/ops-api";
-import { TYPE_LABEL, errMsg } from "@/lib/format";
+import { TYPE_LABEL, errMsg, orderLabel } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -75,7 +75,7 @@ export default function Kitchen() {
               <div className={cn("px-4 py-2.5 flex items-center justify-between", late ? "bg-rose-50" : warn ? "bg-amber-50" : "bg-secondary/50")}>
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <p className="font-mono font-bold">{t.orderNumber}</p>
+                    <p className="text-lg font-bold">{orderLabel(t)}</p>
                     {t.orderType === "pickup" && (
                       <span className="rounded bg-amber-600 text-white px-1.5 py-0.5 text-[10px] font-bold uppercase">TAKEAWAY</span>
                     )}

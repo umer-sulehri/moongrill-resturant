@@ -183,9 +183,18 @@ export const promotionsTable = pgTable("promotions", {
   usageLimit: integer("usage_limit"),
 });
 
+export interface ExtraCharge {
+  id: number;
+  name: string;
+  amount: number;
+  by: string;
+}
+
 export const ordersTable = pgTable("orders", {
   id: serial("id").primaryKey(),
   orderNumber: text("order_number").notNull().unique(),
+  /** The short number staff call out: Pickup-1, D-1. Starts again each day. */
+  dailyNumber: integer("daily_number"),
   idempotencyKey: text("idempotency_key").unique(),
   branchId: integer("branch_id")
     .notNull()
@@ -226,6 +235,8 @@ export const ordersTable = pgTable("orders", {
   taxAmount: doublePrecision("tax_amount").notNull().default(0),
   serviceChargeAmount: doublePrecision("service_charge_amount").notNull().default(0),
   deliveryFee: doublePrecision("delivery_fee").notNull().default(0),
+  /** Anything else the guest pays for, added by staff. */
+  extraCharges: jsonb("extra_charges").$type<ExtraCharge[]>().notNull().default([]),
   grandTotal: doublePrecision("grand_total").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

@@ -3,10 +3,10 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
 import { erpApi, type OrderBillRecord, type BillingResponse } from "@/lib/erp-api";
-import { rs } from "@/lib/format";
+import { orderLabel, rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
-import { Moon } from "@/components/pill";
-import { Receipt, Printer, CheckCircle2, FileText, X } from "lucide-react";
+import { ReceiptDialog, billReceipt } from "@/components/receipt";
+import { Receipt, Printer, CheckCircle2, X } from "lucide-react";
 
 export default function BillingPage() {
   const { scope } = useAdminScope();
@@ -15,7 +15,6 @@ export default function BillingPage() {
   const [tab, setTab] = useState<"orders" | "bills">("orders");
   const [billOrder, setBillOrder] = useState<BillingResponse["billableOrders"][number] | null>(null);
   const [activeBill, setActiveBill] = useState<OrderBillRecord | null>(null);
-  const [printMode, setPrintMode] = useState<"thermal" | "a4">("thermal");
 
   const { data, isLoading } = useQuery({
     queryKey: ["erp", "billing", scope],
@@ -50,8 +49,9 @@ export default function BillingPage() {
   const previewTaxable = Math.max(0, previewSubtotal - previewDiscount);
   const previewTax = Math.round((previewTaxable * (Number(form.taxPercent) || 0)) / 100);
   const previewService = Number(form.serviceCharge) || 0;
+  const previewExtra = (billOrder?.extraCharges ?? []).reduce((n, c) => n + c.amount, 0);
   const previewDelivery = billOrder?.deliveryFee ?? 0;
-  const previewGrandTotal = Math.max(0, Math.round(previewTaxable + previewTax + previewService + previewDelivery));
+  const previewGrandTotal = Math.max(0, Math.round(previewTaxable + previewTax + previewService + previewDelivery + previewExtra));
   const previewChange = Math.max(0, (Number(form.amountPaid) || 0) - previewGrandTotal);
 
   const generateBill = useMutation({
@@ -149,7 +149,7 @@ export default function BillingPage() {
                   const existingBill = data.bills.find((b) => b.id === o.billId);
                   return (
                     <tr key={o.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3 font-mono font-semibold">{o.orderNumber}</td>
+                      <td className="px-4 py-3 font-semibold">{orderLabel({ ...o, tableNumber: o.tableLabel })}<span className="block font-mono text-[11px] font-normal text-muted-foreground">{o.orderNumber}</span></td>
                       <td className="px-4 py-3">
                         <p className="font-medium">{o.customerName}</p>
                         <p className="text-[11px] text-muted-foreground">
@@ -317,6 +317,7 @@ export default function BillingPage() {
               {previewTax > 0 && <div className="flex justify-between"><span>GST / Tax ({form.taxPercent}%)</span><span>{rs(previewTax)}</span></div>}
               {previewService > 0 && <div className="flex justify-between"><span>Service Charge</span><span>{rs(previewService)}</span></div>}
               {previewDelivery > 0 && <div className="flex justify-between"><span>Delivery Fee</span><span>{rs(previewDelivery)}</span></div>}
+                {billOrder.extraCharges?.map((c, i) => <div key={i} className="flex justify-between"><span>{c.name}</span><span>{rs(c.amount)}</span></div>)}
               <div className="flex justify-between border-t pt-2 text-base font-bold text-primary">
                 <span>Grand Total</span>
                 <span>{rs(previewGrandTotal)}</span>
@@ -343,107 +344,7 @@ export default function BillingPage() {
         </div>
       )}
 
-      {/* Official Printable Bill Modal (80mm Thermal Receipt + A4 Invoice) */}
-      {activeBill && (
-        <div className="fixed inset-0 z-50 bg-foreground/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-card rounded-2xl border max-w-2xl w-full p-6 shadow-2xl my-auto">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 no-print">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setPrintMode("thermal")}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${printMode === "thermal" ? "bg-primary text-primary-foreground border-primary" : "bg-background"}`}
-                >
-                  80mm Thermal Receipt
-                </button>
-                <button
-                  onClick={() => setPrintMode("a4")}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium ${printMode === "a4" ? "bg-primary text-primary-foreground border-primary" : "bg-background"}`}
-                >
-                  <FileText className="h-3.5 w-3.5" /> A4 Official Invoice
-                </button>
-              </div>
-              <button onClick={() => setActiveBill(null)}><X className="h-5 w-5" /></button>
-            </div>
-
-            <div className={`mx-auto rounded-xl border bg-white text-black p-6 ${printMode === "thermal" ? "max-w-[340px] font-mono text-xs" : "w-full text-xs"}`}>
-              <div className="text-center border-b border-dashed pb-4">
-                <Moon className="h-16 w-auto mx-auto mb-2" />
-                <p className="font-display text-xl font-bold tracking-tight">MOON GRILL FAMILY RESTAURANT</p>
-                <p className="text-[11px] text-neutral-600">{activeBill.branchName}</p>
-                {activeBill.branchAddress && <p className="text-[11px] text-neutral-500">{activeBill.branchAddress}</p>}
-                {activeBill.branchPhone && <p className="text-[11px] text-neutral-500">Tel: {activeBill.branchPhone}</p>}
-              </div>
-
-              <div className="py-3 border-b border-dashed space-y-1 text-[11px]">
-                <div className="flex justify-between"><span>Bill #:</span><strong>{activeBill.billNumber}</strong></div>
-                <div className="flex justify-between"><span>Order #:</span><span>{activeBill.orderNumber}</span></div>
-                <div className="flex justify-between"><span>Date:</span><span>{activeBill.createdAt.slice(0, 16).replace("T", " ")}</span></div>
-                <div className="flex justify-between"><span>Customer:</span><span>{activeBill.customerName}</span></div>
-                <div className="flex justify-between"><span>Type:</span><span className="uppercase">{activeBill.orderType.replace("_", " ")}{activeBill.tableLabel ? ` · Table ${activeBill.tableLabel}` : ""}</span></div>
-              </div>
-
-              <table className="w-full my-3 text-[11px]">
-                <thead>
-                  <tr className="border-b border-dashed text-left">
-                    <th className="pb-1.5">Item</th>
-                    <th className="pb-1.5 text-center">Qty</th>
-                    <th className="pb-1.5 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-dashed">
-                  {activeBill.items.map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="py-1.5">
-                        {it.name}
-                        {it.variantName && <span className="block text-[10px] text-neutral-500">{it.variantName}</span>}
-                      </td>
-                      <td className="py-1.5 text-center">{it.quantity}</td>
-                      <td className="py-1.5 text-right">{rs(it.lineTotal)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div className="border-t border-dashed pt-3 space-y-1 text-[11px]">
-                <div className="flex justify-between"><span>Subtotal</span><span>{rs(activeBill.subtotal)}</span></div>
-                {activeBill.discountAmount > 0 && <div className="flex justify-between"><span>Discount</span><span>-{rs(activeBill.discountAmount)}</span></div>}
-                {activeBill.taxAmount > 0 && <div className="flex justify-between"><span>GST ({activeBill.taxPercent}%)</span><span>{rs(activeBill.taxAmount)}</span></div>}
-                {activeBill.serviceCharge > 0 && <div className="flex justify-between"><span>Service Charge</span><span>{rs(activeBill.serviceCharge)}</span></div>}
-                {activeBill.deliveryFee > 0 && <div className="flex justify-between"><span>Delivery Fee</span><span>{rs(activeBill.deliveryFee)}</span></div>}
-                <div className="flex justify-between border-t border-dashed pt-2 text-sm font-bold">
-                  <span>GRAND TOTAL</span>
-                  <span>{rs(activeBill.grandTotal)}</span>
-                </div>
-                <div className="flex justify-between pt-1">
-                  <span>Paid ({activeBill.paymentMethod.toUpperCase()})</span>
-                  <span>{rs(activeBill.amountPaid)}</span>
-                </div>
-                {activeBill.changeDue > 0 && (
-                  <div className="flex justify-between">
-                    <span>Change Returned</span>
-                    <span>{rs(activeBill.changeDue)}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-dashed text-center text-[10px] text-neutral-500">
-                <p className="font-semibold text-neutral-700">Thank you for dining with Moon Grill!</p>
-                <p>Zafarwal · Jassar/Narowal · Fresh over live charcoal</p>
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2 no-print">
-              <button onClick={() => setActiveBill(null)} className="rounded-lg border px-4 py-2 text-xs">Close</button>
-              <button
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-5 py-2 text-xs font-medium"
-              >
-                <Printer className="h-3.5 w-3.5" /> Print Official Bill
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {activeBill && <ReceiptDialog data={billReceipt(activeBill)} onClose={() => setActiveBill(null)} />}
     </AdminLayout>
   );
 }

@@ -10,6 +10,8 @@ import type { OrderItemSnapshot } from './orderItemSnapshot';
 export interface KitchenTicket {
   orderId: number;
   orderNumber: string;
+  /** @nullable */
+  dailyNumber?: number | null;
   branchId: number;
   branchName: string;
   orderType: string;

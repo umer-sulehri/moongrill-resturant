@@ -313,6 +313,8 @@ export const orderBillsTable = pgTable("order_bills", {
   taxAmount: doublePrecision("tax_amount").notNull().default(0),
   serviceCharge: doublePrecision("service_charge").notNull().default(0),
   deliveryFee: doublePrecision("delivery_fee").notNull().default(0),
+  extraCharges: jsonb("extra_charges").$type<Array<{ name: string; amount: number }>>().notNull().default([]),
+  dailyNumber: integer("daily_number"),
   grandTotal: doublePrecision("grand_total").notNull(),
   paymentMethod: text("payment_method").notNull().default("cash"),
   paymentStatus: text("payment_status").notNull().default("unpaid"), // unpaid | paid

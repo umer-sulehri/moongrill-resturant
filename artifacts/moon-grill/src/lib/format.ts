@@ -98,3 +98,12 @@ export function orderCharges(branch: { taxRatePercent: number; serviceChargePerc
   const service = orderType === "dine_in" ? Math.round((amount * (branch?.serviceChargePercent ?? 0)) / 100) : 0;
   return { tax, service, total: amount + tax + service };
 }
+
+/** How staff call an order: Table T-01, Pickup-3, D-2. */
+export function orderLabel(o: { orderType: string; orderNumber: string; tableNumber?: string | null; dailyNumber?: number | null }) {
+  if (o.dailyNumber) return `${{ pickup: "Pickup", delivery: "D" }[o.orderType] ?? "Walk-in"}-${o.dailyNumber}`;
+  return o.orderType === "dine_in" && o.tableNumber && o.tableNumber !== "Walk-in" ? `Table ${o.tableNumber}` : o.orderNumber;
+}
+
+/** Where an order is now, in words for the counter. */
+export const STAGE: Record<string, string> = { pending: "New, not accepted", accepted: "Waiting for kitchen", preparing: "Cooking", ready: "Ready", dispatched: "On the way" };

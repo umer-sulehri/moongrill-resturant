@@ -12,7 +12,7 @@ import { Link } from "wouter";
 import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
 import { opsApi, type DeliveryRider } from "@/lib/ops-api";
-import { pkr, errMsg, label } from "@/lib/format";
+import { pkr, errMsg, label, orderLabel } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -135,7 +135,7 @@ export default function DeliveryPage() {
                 {orders.filter((o) => !["completed", "cancelled"].includes(o.status)).slice(0, 8).map((o) => (
                   <div key={o.id} className="px-4 py-3 flex items-center justify-between gap-2 text-xs">
                     <div>
-                      <p className="font-mono font-bold">{o.orderNumber} · {o.customerName}</p>
+                      <p className="font-mono font-bold">{orderLabel(o as Parameters<typeof orderLabel>[0])} · {o.customerName}</p>
                       <p className="text-muted-foreground">{o.deliveryZone || "No zone"} · {o.deliveryAddress || "No address"}</p>
                     </div>
                     <div className="text-right">
@@ -195,7 +195,7 @@ export default function DeliveryPage() {
                   <div key={o.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="space-y-0.5 min-w-[240px]">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-sm">{o.orderNumber}</span>
+                        <span className="font-bold text-sm">{orderLabel(o as Parameters<typeof orderLabel>[0])}</span>
                         <Pill value={st} />
                         <span className="rounded bg-secondary px-1.5 py-0.5 uppercase font-semibold">{o.paymentMethod}</span>
                       </div>

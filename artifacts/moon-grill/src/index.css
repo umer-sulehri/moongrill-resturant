@@ -390,4 +390,7 @@
 .rise { animation: rise .7s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes kenburns { from{transform:scale(1.04)} to{transform:scale(1.12)} }
 .kenburns { animation: kenburns 9s ease-out both; }
-@media print { .no-print{display:none!important} body{background:#fff} }
+@media print { .no-print{display:none!important} body{background:#fff}
+  body:has(.receipt-sheet) #root{display:none!important}
+  .receipt-sheet{position:static!important;display:block!important;padding:0!important;background:none!important;overflow:visible!important}
+  .receipt-box{max-width:none!important;margin:0!important;padding:0!important;box-shadow:none!important;border-radius:0!important} }

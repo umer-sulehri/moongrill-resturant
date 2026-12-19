@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, desc, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import { HttpError } from "../lib/httpError";
-import { rupees } from "../lib/pricing";
+import { rupees, sumCharges } from "../lib/pricing";
 import {
   db,
   orderBillsTable,
@@ -18,9 +18,10 @@ const ORDER_METHOD: Record<string, string> = { cash: "cash_at_restaurant" };
 
 const CreateBillSchema = z.object({
   orderId: z.number().int(),
-  discountAmount: z.number().min(0).default(0),
-  taxPercent: z.number().min(0).max(50).default(0),
-  serviceCharge: z.number().min(0).default(0),
+  // Left out means: keep what the order already has.
+  discountAmount: z.number().min(0).optional(),
+  taxPercent: z.number().min(0).max(50).optional(),
+  serviceCharge: z.number().min(0).optional(),
   paymentMethod: z.string().default("cash"),
   paymentStatus: z.enum(["unpaid", "paid"]).default("paid"),
   amountPaid: z.number().min(0).optional(),
@@ -84,6 +85,8 @@ router.get("/billing", async (req: Request, res: Response) => {
           subtotal: o.subtotal,
           discountAmount: o.discountAmount,
           deliveryFee: o.deliveryFee,
+          extraCharges: o.extraCharges.map(({ name, amount }) => ({ name, amount })),
+          dailyNumber: o.dailyNumber,
           taxAmount: o.taxAmount,
           serviceCharge: o.serviceChargeAmount,
           totalAmount: o.grandTotal,
@@ -153,16 +156,26 @@ router.post("/billing", async (req: Request, res: Response) => {
         .from(branchesTable)
         .where(eq(branchesTable.id, order.branchId));
 
-      const { discountAmount, taxPercent, serviceCharge } = d;
       const subtotal = order.subtotal;
+      const discountAmount = d.discountAmount ?? order.discountAmount;
+      const serviceCharge = d.serviceCharge ?? order.serviceChargeAmount;
+      const taxedBefore = subtotal - order.discountAmount;
+      const taxPercent =
+        d.taxPercent ??
+        (taxedBefore > 0 ? Math.round((order.taxAmount / taxedBefore) * 10000) / 100 : 0);
       if (discountAmount > subtotal)
         throw new HttpError(400, "The discount is more than the bill.");
       if (discountAmount > order.discountAmount && !d.notes?.trim())
         throw new HttpError(400, "Write the reason for the extra discount in the notes.");
       const taxable = subtotal - discountAmount;
-      const taxAmount = Math.round((taxable * taxPercent) / 100);
+      const taxAmount =
+        d.taxPercent === undefined && discountAmount === order.discountAmount
+          ? order.taxAmount
+          : Math.round((taxable * taxPercent) / 100);
       const deliveryFee = order.deliveryFee ?? 0;
-      const grandTotal = Math.round(taxable + taxAmount + serviceCharge + deliveryFee);
+      const grandTotal = Math.round(
+        taxable + taxAmount + serviceCharge + deliveryFee + sumCharges(order.extraCharges),
+      );
       const paid = d.paymentStatus === "paid";
       const amountPaid = d.amountPaid ?? (paid ? grandTotal : 0);
       if (paid && amountPaid < grandTotal)
@@ -189,6 +202,8 @@ router.post("/billing", async (req: Request, res: Response) => {
         taxAmount,
         serviceCharge,
         deliveryFee,
+        extraCharges: order.extraCharges.map(({ name, amount }) => ({ name, amount })),
+        dailyNumber: order.dailyNumber,
         grandTotal,
         paymentMethod: d.paymentMethod,
         paymentStatus: d.paymentStatus,
@@ -270,7 +285,7 @@ router.patch("/billing/:id/pay", async (req: Request, res: Response) => {
       if (bill.paymentStatus === "paid") throw new HttpError(409, "This bill is already paid.");
       if (order?.status === "cancelled") throw new HttpError(400, "This order was cancelled.");
       if (order && order.grandTotal !== bill.grandTotal)
-        throw new HttpError(409, "Dishes were added after this bill. Make the bill again first.");
+        throw new HttpError(409, "Something was added after this bill. Make the bill again first.");
 
       const amountPaid = Number(req.body?.amountPaid ?? bill.grandTotal);
       if (!(amountPaid >= bill.grandTotal))

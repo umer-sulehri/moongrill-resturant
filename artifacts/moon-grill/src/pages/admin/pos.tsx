@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useGetBranchMenu, getGetBranchMenuQueryKey, useListTables, getListTablesQueryKey,
@@ -13,12 +12,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Bike, CheckCircle2, Minus, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { DishImage } from "@/components/dish-image";
+import { OrderActions, OrderSoFar } from "@/components/open-order";
 import { ItemCustomizer, type CustomizedLine } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { useStaff } from "@/lib/staff";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
-import { pkr, uid, errMsg, orderCharges, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
+import { pkr, uid, errMsg, orderCharges, orderLabel, STAGE, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -83,13 +83,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const [table, setTable] = useState(params.get("table") ?? "");
   const [hall, setHall] = useState<string | null>(null);
   const [separate, setSeparate] = useState(false);
-  const [addToId, setAddToId] = useState(0);
+  const [openId, setOpenId] = useState(0);
   const [pack, setPack] = useState(false);
   const [name, setName] = useState(params.get("guest") ?? "");
   const [phone, setPhone] = useState(params.get("phone") ?? "");
   const [addr, setAddr] = useState("");
   const [zone, setZone] = useState("");
-  const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | null>(null);
+  const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | "later" | null>(null);
 
   const [tab, setTab] = useState<number | "popular" | "extras" | null>(null);
   const [subcat, setSubcat] = useState<number | null>(null);
@@ -97,13 +97,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const [customizing, setCustomizing] = useState<CustomerMenuItem | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
-  const [lastOrder, setLastOrder] = useState<{ id: number; text: string } | null>(null);
+  const [lastOrder, setLastOrder] = useState<{ id: number; type: OrderType; table: string; text: string } | null>(null);
 
   // Pop-ups would cover the tables, so on a big screen problems are shown in the order panel.
   const [problem, setProblem] = useState<{ title: string; text: string } | null>(null);
   const isPhone = () => !window.matchMedia("(min-width: 768px)").matches;
   const warn = (title: string, text: string) => isPhone() ? toast({ title, description: text, variant: "destructive" }) : setProblem({ title, text });
-  useEffect(() => setProblem(null), [lines, type, table]);
+  useEffect(() => setProblem(null), [lines, type, table, openId]);
 
   // The same order pressed twice is saved once; a changed order is a new one.
   const idem = useRef(uid());
@@ -131,11 +131,12 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const tableChosen = table === NO_TABLE || Boolean(tableRow);
 
   // ── New order, or more dishes for an open one ─────────────────────────────
-  const tableOrder = type === "dine_in" && tableRow ? orderAt(tableRow.name) : undefined;
-  const otherOpen = openOrders.filter(
-    (o) => o.orderType === type && o.status !== "dispatched" && (type !== "dine_in" || (table === NO_TABLE && !tables.some((t) => t.name === o.tableNumber))),
-  );
-  const addTo = otherOpen.find((o) => o.id === addToId) ?? (separate ? undefined : tableOrder);
+  const tableOrders = type === "dine_in" && tableRow ? openOrders.filter((o) => o.orderType === "dine_in" && o.tableNumber === tableRow.name).sort((a, b) => a.id - b.id) : [];
+  // Pickups, deliveries and guests without a table, oldest first. Each has its own number.
+  const listOf = (t: OrderType) => openOrders.filter((o) => o.orderType === t && (t !== "dine_in" || !tables.some((x) => x.name === o.tableNumber))).sort((a, b) => a.id - b.id);
+  const listed = listOf(type);
+  const addTo = [...listed, ...tableOrders].find((o) => o.id === openId) ?? (separate ? undefined : tableOrders.at(-1));
+  const pick = (t: OrderType, where: string, id: number) => { setType(t); setTable(where); setOpenId(id); setSeparate(false); };
 
   // ── Menu ──────────────────────────────────────────────────────────────────
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -191,14 +192,16 @@ function TakeOrder({ branchId }: { branchId: number }) {
     ...(cfg?.bankTransferEnabled ? (["bank_transfer"] as const) : []),
     ...(cfg?.qrPaymentEnabled ? (["qr_payment"] as const) : []),
   ];
-  // A dine-in guest pays with the bill, so nobody is asked here.
-  const pay = type !== "dine_in" && payChoice && pays.includes(payChoice) ? payChoice : pays[0];
+  // A dine-in guest pays with the bill. A takeaway guest pays when collecting, unless staff take the money now.
+  const pay = type !== "dine_in" && payChoice && payChoice !== "later" && pays.includes(payChoice) ? payChoice : pays[0];
+  const payLater = type === "pickup" && (payChoice === null || payChoice === "later");
 
   const wrongType = lines.find((l) => { const it = items.find((i) => i.id === l.menuItemId); return it && !soldAs(it, type); });
   // The one thing still missing. The main button says it, and takes you there.
   const missing: [text: string, where: string] | null =
     !lines.length ? ["Tap a dish to add it", "pos-menu"]
     : wrongType ? [`Remove ${wrongType.name}: not sold for ${TYPES.find((t) => t.id === type)!.label.toLowerCase()}`, "pos-ticket"]
+    : addTo?.status === "dispatched" ? ["The rider already left with this order", "pos-where"]
     : addTo ? null
     : type === "dine_in" && !tableChosen ? ["Choose a table", "pos-where"]
     : type !== "delivery" ? null
@@ -216,12 +219,12 @@ function TakeOrder({ branchId }: { branchId: number }) {
   }, []);
   const goTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
-  function finished(id: number, text: string, detail: string) {
+  function finished(id: number, where: string, text: string, detail: string) {
     if (isPhone()) toast({ title: text, description: detail });
-    setLastOrder({ id, text: `${text}. ${detail}` });
+    setLastOrder({ id, type, table: where, text: [text, detail].filter(Boolean).join(". ") });
     setProblem(null);
     // Nothing of this guest may stay for the next one.
-    setLines([]); setTable(""); setSeparate(false); setAddToId(0); setPack(false); setNoteFor(null);
+    setLines([]); setTable(""); setSeparate(false); setOpenId(0); setPack(false); setNoteFor(null);
     setName(""); setPhone(""); setAddr(""); setZone(""); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
     for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey()]) qc.invalidateQueries({ queryKey });
@@ -245,14 +248,14 @@ function TakeOrder({ branchId }: { branchId: number }) {
       const asTakeAway = pack || type === "pickup";
       append.mutate(
         { id: addTo.id, body: { asTakeAway, items: wanted.map((d) => ({ ...d, isTakeAway: asTakeAway })) } },
-        { onSuccess: () => finished(addTo.id, `Added to order ${addTo.orderNumber}`, `${count} more · ${pkr(subtotal)}`), onError: failed },
+        { onSuccess: () => finished(addTo.id, tableRow?.name ?? NO_TABLE, `Added to ${orderLabel(addTo)}`, `${count} more · ${pkr(subtotal)}`), onError: failed },
       );
       return;
     }
     create.mutate(
       {
         data: {
-          idempotencyKey: idem.current, branchId, channel: "pos", orderType: type, paymentMethod: pay,
+          idempotencyKey: idem.current, branchId, channel: "pos", orderType: type, paymentMethod: pay, payLater,
           customerName: name.trim() || "Walk-in Guest",
           customerPhone: phone.trim().length >= 5 ? phone.trim() : "00000",
           tableNumber: type === "dine_in" ? (tableRow?.name ?? "Walk-in") : type === "pickup" && tableRow ? `${tableRow.name} (Take Away)` : null,
@@ -261,20 +264,20 @@ function TakeOrder({ branchId }: { branchId: number }) {
           items: wanted,
         },
       },
-      { onSuccess: (o) => finished(o.id, `Order ${o.orderNumber} sent to kitchen`, pkr(o.grandTotal)), onError: failed },
+      { onSuccess: (o) => finished(o.id, tableRow?.name ?? NO_TABLE, `${orderLabel(o)} sent to kitchen`, pkr(o.grandTotal)), onError: failed },
     );
   }
 
   const place = addTo
-    ? `Adding to ${addTo.tableNumber ?? addTo.customerName}`
+    ? orderLabel(addTo)
     : type === "dine_in" ? (tableRow ? `Table ${tableRow.name}` : table === NO_TABLE ? "Dine-in, no table" : "Dine-in")
-    : type === "pickup" ? "Takeaway" : "Delivery";
+    : type === "pickup" ? "New takeaway" : "New delivery";
 
   // The top line of the page: table, waiter, kind of order, time open.
   const [topBar, setTopBar] = useState<HTMLElement | null>(null);
   useEffect(() => setTopBar(document.getElementById("page-actions")), []);
   const facts = [
-    ["Table", type === "dine_in" ? (tableRow?.name ?? (table === NO_TABLE ? "No table" : "Not chosen")) : "None"],
+    type === "dine_in" ? ["Table", tableRow?.name ?? (table === NO_TABLE ? "No table" : "Not chosen")] : ["Number", addTo ? orderLabel(addTo) : "New"],
     ["Waiter", (type === "dine_in" && tableRow?.waiterName) || user?.fullName.replace(/\s*\(.*/, "") || "None"],
     ["Order", TYPES.find((t) => t.id === type)!.label],
     ["Open for", addTo ? since(addTo.createdAt) : "New"],
@@ -295,15 +298,17 @@ function TakeOrder({ branchId }: { branchId: number }) {
       {/* Halls and tables, always at the bottom of the screen (at the top on a phone) */}
       <section id="pos-where" className="order-1 scroll-mt-20 space-y-2 rounded-xl border bg-card p-2.5 md:order-none md:col-span-2 md:row-start-3">
         <div className="flex flex-wrap gap-2">
-          {TYPES.map(({ id, label, icon: Icon }) => (
-            <button
+          {TYPES.map(({ id, label, icon: Icon }) => {
+            const open = id === "dine_in" ? 0 : listOf(id).length;
+            return (<button
               key={id} type="button" data-testid={`pos-type-${id}`} aria-pressed={type === id}
-              onClick={() => { setType(id); setAddToId(0); }}
-              className={cn("flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors", type === id ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/70")}
+              onClick={() => type !== id && pick(id, "", 0)}
+              className={cn("flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold transition-colors", type === id ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/70")}
             >
-              <Icon className="h-4 w-4" /> {label}
-            </button>
-          ))}
+              <Icon className="hidden h-4 w-4 sm:block" /> {label}
+              {open > 0 && <span className={cn("grid h-6 min-w-6 place-items-center rounded-full px-1.5 text-xs font-bold", type === id ? "bg-white text-primary" : "bg-primary text-primary-foreground")} data-testid={`pos-count-${id}`}>{open}</span>}
+            </button>);
+          })}
           {type === "dine_in" && halls.length > 1 && (
             <div className="flex w-full gap-1 overflow-x-auto no-scrollbar rounded-lg border p-1 md:w-auto md:max-w-[60%]">
               {[null, ...halls].map((h) => (
@@ -315,7 +320,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
 
         {type === "dine_in" ? (
           <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(60px,1fr))] gap-1.5 overflow-y-auto p-0.5 md:max-h-[7.25rem] short:md:max-h-[6.25rem]">
-            <button type="button" data-testid="pos-no-table" aria-pressed={table === NO_TABLE} onClick={() => { setTable(NO_TABLE); setAddToId(0); }} className={cn("min-h-[52px] short:min-h-11 rounded-lg border border-dashed px-1 text-sm font-semibold", table === NO_TABLE ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary")}>No table</button>
+            <button type="button" data-testid="pos-no-table" aria-pressed={table === NO_TABLE && !addTo} onClick={() => pick("dine_in", NO_TABLE, 0)} className={cn("min-h-[52px] short:min-h-11 rounded-lg border border-dashed px-1 text-sm font-semibold", table === NO_TABLE && !addTo ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary")}>No table</button>
+            {listed.map((o) => (
+              <button key={o.id} type="button" data-testid={`pos-open-${o.id}`} aria-pressed={addTo?.id === o.id} onClick={() => pick("dine_in", NO_TABLE, o.id)} className={cn("min-h-[52px] short:min-h-11 rounded-lg border px-1 text-center leading-tight", addTo?.id === o.id ? "border-primary bg-primary text-primary-foreground" : "border-yellow-400 bg-yellow-200 text-yellow-950")}>
+                <span className="block truncate text-xs font-bold">{orderLabel(o)}</span>
+                <span className="block text-[11px]">{since(o.createdAt)}</span>
+              </button>
+            ))}
             {shownTables.map((t) => {
               const guest = booked.get(t.name);
               const open = orderAt(t.name);
@@ -327,7 +338,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
                   key={t.id} type="button" data-testid={`pos-table-${t.id}`} disabled={shut} aria-pressed={on}
                   onClick={() => guest
                     ? warn(`${t.name} is booked for ${guest}`, "If they have arrived, seat them in Tables and bookings first.")
-                    : (setTable(t.name), setSeparate(false), setAddToId(0))}
+                    : pick("dine_in", t.name, 0)}
                   className={cn("min-h-[52px] short:min-h-11 rounded-lg border px-1 text-center leading-tight transition-colors disabled:opacity-40",
                     on ? "border-primary bg-primary text-primary-foreground" : guest ? "border-purple-300 bg-purple-200 text-purple-950" : busy ? "border-yellow-400 bg-yellow-200 text-yellow-950 hover:border-yellow-600" : "bg-background hover:border-primary")}
                 >
@@ -337,8 +348,20 @@ function TakeOrder({ branchId }: { branchId: number }) {
               );
             })}
           </div>
-        ) : !addTo && (
-          <div className="grid gap-2 p-0.5 sm:grid-cols-2 lg:grid-cols-4">
+        ) : (
+          <>
+          <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5 overflow-y-auto p-0.5", addTo ? "max-h-44 md:max-h-[8.5rem]" : "max-h-32 md:max-h-[4.25rem]")} data-testid="pos-waiting">
+            <button type="button" data-testid="pos-new" aria-pressed={!addTo} onClick={() => pick(type, "", 0)} className={cn("min-h-[60px] rounded-lg border border-dashed px-2 text-sm font-semibold", !addTo ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary")}>+ New {type === "pickup" ? "takeaway" : "delivery"}</button>
+            {listed.map((o) => (
+              <button key={o.id} type="button" data-testid={`pos-open-${o.id}`} aria-pressed={addTo?.id === o.id} onClick={() => pick(type, "", o.id)}
+                className={cn("min-h-[60px] min-w-0 rounded-lg border px-2 py-1 text-left leading-tight", addTo?.id === o.id ? "border-primary bg-primary text-primary-foreground" : o.status === "ready" ? "border-emerald-400 bg-emerald-100 text-emerald-950" : o.status === "dispatched" ? "border-sky-300 bg-sky-100 text-sky-950" : "border-yellow-400 bg-yellow-100 text-yellow-950")}>
+                <span className="flex items-baseline justify-between gap-1"><b>{orderLabel(o)}</b><span className="shrink-0 text-[11px]">{since(o.createdAt)}</span></span>
+                <span className="block truncate text-xs">{[o.customerName !== "Walk-in Guest" && o.customerName, o.deliveryAddress].filter(Boolean).join(", ") || "No name"}</span>
+                <span className="block truncate text-[11px]">{o.paymentStatus === "verified" ? "Paid" : "Not paid"}, {STAGE[o.status].toLowerCase()}</span>
+              </button>
+            ))}
+          </div>
+          {!addTo && <div className="grid gap-2 p-0.5 sm:grid-cols-2 md:grid-cols-4">
             <Field label={type === "delivery" ? "Phone" : "Phone (optional)"}><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0300 1234567" className="h-11" data-testid="pos-phone" /></Field>
             <Field label="Name (optional)"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name" className="h-11" data-testid="pos-name" /></Field>
             {type === "delivery" ? (
@@ -359,7 +382,8 @@ function TakeOrder({ branchId }: { branchId: number }) {
                 </select>
               </Field>
             )}
-          </div>
+          </div>}
+          </>
         )}
       </section>
 
@@ -451,34 +475,27 @@ function TakeOrder({ branchId }: { branchId: number }) {
             <button type="button" aria-label="Close message" onClick={() => setProblem(null)} className="-mr-2 grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
           </div>
         )}
-        {tableOrder && (
-          <div className="border-b border-yellow-300 bg-yellow-50 px-4 py-2 text-sm text-yellow-950" data-testid="pos-busy-note">
-            <p>{separate ? "New order with its own bill." : `Goes on the open order, ${pkr(tableOrder.grandTotal)} so far.`}</p>
-            <button type="button" className="py-1 font-semibold underline" onClick={() => setSeparate(!separate)}>{separate ? "Add to the open order instead" : "Make a separate bill instead"}</button>
-          </div>
-        )}
-        {otherOpen.length > 0 && (
-          <div className="border-b px-4 py-2">
-            <select aria-label="New order, or add to an open one" value={addToId} onChange={(e) => setAddToId(Number(e.target.value))} data-testid="select-pos-append-order" className="h-10 w-full rounded-lg border bg-background px-2 text-sm">
-              <option value={0}>New order</option>
-              {otherOpen.map((o) => <option key={o.id} value={o.id}>Add to {o.orderNumber}, {o.customerName}</option>)}
-            </select>
+        {tableOrders.length > 0 && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar border-b px-3 py-2" data-testid="pos-bills">
+            {tableOrders.map((o, i) => <button key={o.id} type="button" aria-pressed={addTo?.id === o.id} onClick={() => pick("dine_in", table, o.id)} className={cn("shrink-0 rounded-full border px-3 py-1.5 text-sm font-medium", addTo?.id === o.id && "border-primary bg-primary text-primary-foreground")}>{tableOrders.length > 1 ? `Bill ${i + 1}` : "This bill"}</button>)}
+            <button type="button" aria-pressed={separate} onClick={() => { setSeparate(true); setOpenId(0); }} className={cn("shrink-0 rounded-full border border-dashed px-3 py-1.5 text-sm font-medium", separate && !addTo && "border-primary bg-primary text-primary-foreground")}>+ Separate bill</button>
           </div>
         )}
 
         <div className="min-h-0 flex-1 divide-y overflow-y-auto">
-          {!lines.length && (
+          {!lines.length && !addTo && (
             <div className="space-y-3 p-6 text-center text-sm text-muted-foreground">
               {lastOrder && (
                 <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-emerald-950" data-testid="pos-last-order">
                   <CheckCircle2 className="mx-auto mb-1 h-6 w-6 text-emerald-700" />
                   <p className="font-semibold">{lastOrder.text}</p>
-                  <Link href={`/admin/orders?id=${lastOrder.id}`} className="font-medium underline">Open this order</Link>
+                  {lastOrder.id > 0 && <button type="button" data-testid="pos-reopen" onClick={() => pick(lastOrder.type, lastOrder.type === "dine_in" ? lastOrder.table : "", lastOrder.id)} className="p-1 font-medium underline">Open it: receipt, payment</button>}
                 </div>
               )}
               <p>{lastOrder ? "Ready for the next guest." : "Tap dishes to add them here."}</p>
             </div>
           )}
+          {addTo && lines.length > 0 && <p className="bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">New dishes to add</p>}
           {lines.map((l) => (
             <div key={l.key} className="space-y-1.5 px-4 py-2.5" data-testid="pos-line">
               <div className="flex justify-between gap-3">
@@ -507,10 +524,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
               )}
             </div>
           ))}
-          {lines.length > 0 && (
+          {(lines.length > 0 || (!addTo && type === "dine_in" && tableChosen)) && (
             <div className="space-y-2 px-4 py-3">
-          {lines.length > 0 && !addTo && type === "dine_in" && (
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name (optional)" className="h-10" data-testid="pos-name" />
+          {!addTo && type === "dine_in" && (
+            <div className="grid grid-cols-2 gap-2">
+              <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Guest name (optional)" placeholder="Name (optional)" className="h-10" data-testid="pos-name" />
+              <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Phone (optional)" placeholder="Phone (optional)" className="h-10" data-testid="pos-phone" />
+            </div>
           )}
           {lines.length > 0 && addTo?.orderType === "dine_in" && (
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={pack} onChange={(e) => setPack(e.target.checked)} /> Pack these dishes to take away</label>
@@ -521,31 +541,38 @@ function TakeOrder({ branchId }: { branchId: number }) {
             </div>
           )}
           {lines.length > 0 && !addTo && type === "dine_in" && <p className="text-xs text-muted-foreground">The guest pays later, with the bill.</p>}
-          {lines.length > 0 && !addTo && type === "pickup" && <p className="text-xs text-muted-foreground">{pay === "cash_at_restaurant" ? "Take the cash now. The order is saved as paid." : "Confirm the payment in Orders when it arrives."}</p>}
+          {lines.length > 0 && !addTo && type === "pickup" && <p className="text-xs text-muted-foreground">{payLater ? "The guest pays when they collect the food." : pay === "cash_at_restaurant" ? "Take the cash now. The order is saved as paid." : "Open the order and press Take payment when the money arrives."}</p>}
             </div>
           )}
+          {addTo && <OrderSoFar key={addTo.id} order={addTo} warn={warn} />}
         </div>
 
         <div className="shrink-0 space-y-2 border-t p-3">
-          {lines.length > 0 && !addTo && type !== "dine_in" && pays.length > 1 && (
+          {lines.length > 0 && !addTo && type !== "dine_in" && (type === "pickup" || pays.length > 1) && (
             <div className="space-y-1.5">
-              <p className="text-sm font-medium">{type === "pickup" ? "How is the guest paying?" : "How will the guest pay?"}</p>
-              <div className="flex flex-wrap gap-2">
-                {pays.map((m) => <button key={m} type="button" data-testid={`pos-pay-${m}`} aria-pressed={pay === m} onClick={() => setPayChoice(m)} className={cn("flex-1 rounded-lg border-2 px-2 py-2 text-sm font-medium", pay === m ? "border-primary bg-primary/5 text-primary" : "border-border")}>{m === "cash_at_restaurant" ? "Cash" : METHOD_LABEL[m]}</button>)}
+              <p className="text-sm font-medium">{type === "pickup" ? "When does the guest pay?" : "How will the guest pay?"}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {type === "pickup" && <button type="button" data-testid="pos-pay-later" aria-pressed={payLater} onClick={() => setPayChoice("later")} className={cn("w-full rounded-lg border-2 px-2 py-2 text-sm font-medium", payLater ? "border-primary bg-primary/5 text-primary" : "border-border")}>Later, when collecting</button>}
+                {pays.map((m) => <button key={m} type="button" data-testid={`pos-pay-${m}`} aria-pressed={pay === m && !payLater} onClick={() => setPayChoice(m)} className={cn("flex-1 rounded-lg border-2 px-2 py-2 text-sm font-medium", pay === m && !payLater ? "border-primary bg-primary/5 text-primary" : "border-border")}>{m === "cash_at_restaurant" ? "Cash now" : METHOD_LABEL[m]}</button>)}
               </div>
             </div>
           )}
+          {addTo && <OrderActions key={addTo.id} order={addTo} branch={data?.branch} warn={warn} adding={lines.length > 0} onFinished={(text) => finished(0, "", text, "")} />}
+          {(!addTo || lines.length > 0) && (
+            <>
           <div className="flex items-baseline justify-between font-bold"><span>{addTo ? "To add" : "Total"}</span><span className="text-xl tabular-nums" data-testid="pos-total">{pkr(total)}</span></div>
           <Button className="h-auto min-h-14 short:min-h-12 w-full whitespace-normal text-base font-bold" variant={missing ? "outline" : "default"} disabled={sending} onClick={send} data-testid="button-pos-submit">
             {sending ? "Sending..." : missing ? missing[0] : addTo ? "Add to order" : "Send to kitchen"}
           </Button>
+            </>
+          )}
         </div>
       </aside>
 
       {/* Phones and small tablets: the order is below the dishes, so keep it one tap away. */}
-      {lines.length > 0 && !ticketSeen && (
+      {(lines.length > 0 || addTo) && !ticketSeen && (
         <button type="button" data-testid="pos-see-order" onClick={() => goTo("pos-ticket")} className="fixed inset-x-3 bottom-3 z-20 flex items-center justify-between rounded-xl bg-primary px-5 py-4 font-bold text-primary-foreground shadow-lg md:hidden">
-          <span>{count} {count === 1 ? "dish" : "dishes"}</span><span>See order · {pkr(total)}</span>
+          <span>{lines.length ? `${count} ${count === 1 ? "dish" : "dishes"}` : place}</span><span>See order · {pkr(lines.length ? total : addTo?.grandTotal ?? 0)}</span>
         </button>
       )}
       <ItemCustomizer compact item={customizing} open={!!customizing} onOpenChange={(v) => !v && setCustomizing(null)} onAdd={addLine} />

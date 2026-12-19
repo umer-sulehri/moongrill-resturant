@@ -975,6 +975,7 @@ export const ListOrdersQueryParams = zod.object({
 export const ListOrdersResponseItem = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1002,6 +1003,11 @@ export const ListOrdersResponseItem = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1051,6 +1057,7 @@ export const CreateOrderBody = zod.object({
   "deliveryAddress": zod.string().nullish(),
   "deliveryZone": zod.string().nullish(),
   "tableNumber": zod.string().nullish(),
+  "payLater": zod.boolean().optional().describe('Takeaway only. The guest pays when they collect the food.'),
   "pickupTime": zod.string().nullish(),
   "customerNotes": zod.string().nullish(),
   "couponCode": zod.string().nullish(),
@@ -1068,6 +1075,7 @@ export const CreateOrderBody = zod.object({
 export const CreateOrderResponse = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1095,6 +1103,11 @@ export const CreateOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1128,6 +1141,7 @@ export const TrackOrderParams = zod.object({
 export const TrackOrderResponse = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1155,6 +1169,11 @@ export const TrackOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1188,6 +1207,7 @@ export const GetOrderParams = zod.object({
 export const GetOrderResponse = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1215,6 +1235,11 @@ export const GetOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1254,6 +1279,7 @@ export const UpdateOrderStatusBody = zod.object({
 export const UpdateOrderStatusResponse = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1281,6 +1307,11 @@ export const UpdateOrderStatusResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1319,6 +1350,7 @@ export const VerifyOrderPaymentBody = zod.object({
 export const VerifyOrderPaymentResponse = zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1346,6 +1378,11 @@ export const VerifyOrderPaymentResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),
@@ -1380,6 +1417,7 @@ export const ListKitchenTicketsQueryParams = zod.object({
 export const ListKitchenTicketsResponseItem = zod.object({
   "orderId": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "orderType": zod.string(),
@@ -1892,6 +1930,7 @@ export const GetAdminDashboardResponse = zod.object({
   "recentOrders": zod.array(zod.object({
   "id": zod.int(),
   "orderNumber": zod.string(),
+  "dailyNumber": zod.int().nullish(),
   "branchId": zod.int(),
   "branchName": zod.string(),
   "channel": zod.enum(['website', 'pos']),
@@ -1919,6 +1958,11 @@ export const GetAdminDashboardResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "extraCharges": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "amount": zod.number()
+})).optional(),
   "grandTotal": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.int(),

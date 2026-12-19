@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, notInArray } from "drizzle-orm";
+import { and, eq, gte, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   db,
   inventoryItemsTable,
@@ -8,13 +8,48 @@ import {
   tableHistoryTable,
   tableSessionsTable,
 } from "@workspace/db";
+import { nowInPakistan } from "./bookings";
 import { HttpError } from "./httpError";
+import { rupees } from "./pricing";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Order = typeof ordersTable.$inferSelect;
 
 export const CLOSED_STATUSES = ["completed", "cancelled"];
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * The next short number for this branch: Pickup-1, Pickup-2, D-1... It starts again each day,
+ * but a number is never used twice while its order is still open.
+ */
+export async function nextDailyNumber(tx: Tx, branchId: number, orderType: string) {
+  // Two orders at the same moment wait for each other here, so they cannot get one number.
+  await tx.execute(sql`select pg_advisory_xact_lock(${branchId}, hashtext(${orderType}))`);
+  const startOfDay = new Date(`${nowInPakistan().date}T00:00:00+05:00`);
+  const [row] = await tx
+    .select({ last: sql<number>`coalesce(max(${ordersTable.dailyNumber}), 0)::int` })
+    .from(ordersTable)
+    .where(
+      and(
+        eq(ordersTable.branchId, branchId),
+        eq(ordersTable.orderType, orderType),
+        or(
+          gte(ordersTable.createdAt, startOfDay),
+          notInArray(ordersTable.status, CLOSED_STATUSES),
+        ),
+      ),
+    );
+  return row.last + 1;
+}
+
+/** When something is added to an order that was already paid, staff must collect the rest. */
+export const moreToPay = (order: Order, grandTotal: number) =>
+  order.paymentStatus === "verified" && grandTotal > order.grandTotal
+    ? {
+        paymentStatus: "unpaid",
+        paymentVerificationNote: `${rupees(order.grandTotal)} was already paid. Collect ${rupees(grandTotal - order.grandTotal)} more.`,
+      }
+    : {};
 
 /** Orders still running on a table. */
 export const openOrdersOnTable = (tx: Tx, branchId: number, table: string) =>

@@ -532,9 +532,17 @@ export const OrderPaymentStatus = {
   refunded: 'refunded',
 } as const;
 
+export type OrderExtraChargesItem = {
+  id: number;
+  name: string;
+  amount: number;
+};
+
 export interface Order {
   id: number;
   orderNumber: string;
+  /** @nullable */
+  dailyNumber?: number | null;
   branchId: number;
   branchName: string;
   channel: OrderChannel;
@@ -575,6 +583,7 @@ export interface Order {
   taxAmount: number;
   serviceChargeAmount: number;
   deliveryFee: number;
+  extraCharges?: OrderExtraChargesItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];
   createdAt: string;
@@ -638,6 +647,8 @@ export interface OrderCreateInput {
   deliveryZone?: string | null;
   /** @nullable */
   tableNumber?: string | null;
+  /** Takeaway only. The guest pays when they collect the food. */
+  payLater?: boolean;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */
@@ -694,6 +705,8 @@ export interface OrderPaymentUpdate {
 export interface KitchenTicket {
   orderId: number;
   orderNumber: string;
+  /** @nullable */
+  dailyNumber?: number | null;
   branchId: number;
   branchName: string;
   orderType: string;

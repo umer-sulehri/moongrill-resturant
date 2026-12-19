@@ -17,7 +17,7 @@ import { Pill } from "@/components/pill";
 import { ItemCustomizer } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
-import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, QUICK_EXTRA } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -380,7 +380,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
               <div className="p-6 border-b bg-card">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <SheetTitle className="font-mono text-xl">{o.orderNumber}</SheetTitle>
+                    <SheetTitle className="text-xl">{orderLabel(o)} <span className="font-mono text-sm font-normal text-muted-foreground">{o.orderNumber}</span></SheetTitle>
                     <p className="text-xs text-muted-foreground">
                       {o.branchName} · {TYPE_LABEL[o.orderType]}
                       {o.tableNumber ? ` · Table ${o.tableNumber}` : ""} · {o.channel.toUpperCase()} · {new Date(o.createdAt).toLocaleString()}
@@ -442,6 +442,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                     {o.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount {o.couponCode}</span><span>- {pkr(o.discountAmount)}</span></div>}
                     <div className="flex justify-between"><span>Tax</span><span>{pkr(o.taxAmount)}</span></div>
                     {o.serviceChargeAmount > 0 && <div className="flex justify-between"><span>Service</span><span>{pkr(o.serviceChargeAmount)}</span></div>}
+                    {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
                     {o.deliveryFee > 0 && <div className="flex justify-between"><span>Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
                     <div className="flex justify-between font-semibold text-base pt-1 border-t"><span>Total</span><span>{pkr(o.grandTotal)}</span></div>
                   </div>
@@ -515,7 +516,7 @@ export default function AdminOrders() {
             {data?.length === 0 && <tr><td colSpan={7} className="p-12 text-center text-muted-foreground">No orders match these filters.</td></tr>}
             {data?.map((o) => (
               <tr key={o.id} onClick={() => setOpenId(o.id)} className="cursor-pointer hover:bg-secondary/40 transition-colors" data-testid={`row-order-${o.id}`}>
-                <td className="px-4 py-2.5"><p className="font-mono text-xs font-semibold">{o.orderNumber}</p><p className="text-[11px] text-muted-foreground">{new Date(o.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {o.channel}</p></td>
+                <td className="px-4 py-2.5"><p className="font-semibold">{orderLabel(o)}</p>{o.dailyNumber || o.tableNumber ? <p className="font-mono text-[11px] text-muted-foreground">{o.orderNumber}</p> : null}<p className="text-[11px] text-muted-foreground">{new Date(o.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {o.channel}</p></td>
                 <td><p>{o.customerName}</p><p className="text-[11px] text-muted-foreground">{o.customerPhone}</p></td>
                 <td className="text-xs">{o.branchName}</td>
                 <td className="text-xs">

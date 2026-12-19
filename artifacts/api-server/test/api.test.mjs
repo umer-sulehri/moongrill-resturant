@@ -377,6 +377,55 @@ test("finance counts only money that was received", async () => {
   assert.equal(paid.accounts.bank, before.accounts.bank + o.grandTotal);
 });
 
+test("pickups and deliveries get their own numbers, never the same one twice", async () => {
+  const made = await Promise.all(Array.from({ length: 6 }, () => posOrder({ orderType: "pickup" })));
+  const numbers = made.map((o) => o.dailyNumber).sort((a, b) => a - b);
+  assert.deepEqual(numbers, numbers.map((_, i) => numbers[0] + i));
+  const [zone] = (await api("GET", "/branches")).body[0].deliveryZones;
+  const d = await posOrder({ orderType: "delivery", paymentMethod: "cod", deliveryAddress: "Street 1", deliveryZone: zone.name });
+  assert.ok(d.dailyNumber >= 1);
+  assert.equal((await posOrder({ tableNumber: (await newTable()).name })).dailyNumber, null, "a table has its own name");
+  assert.ok(Math.abs(Date.now() - new Date(d.createdAt)) < 60_000, "the time of an order is right");
+  // An old order that is still open keeps its number.
+  await q("update orders set daily_number = 900, created_at = now() - interval '3 days' where id = $1", [made[0].id]);
+  assert.equal((await posOrder({ orderType: "pickup" })).dailyNumber, 901);
+  await q("update orders set status = 'cancelled' where daily_number >= 900");
+});
+
+test("takeaway can be paid when it is collected", async () => {
+  const o = await posOrder({ orderType: "pickup", payLater: true });
+  assert.equal(o.paymentStatus, "unpaid");
+  const done = () => api("PATCH", `/orders/${o.id}/status`, { status: "completed" }, "cashier1").then((r) => r.status);
+  assert.equal(await done(), 409);
+  assert.equal((await api("POST", "/billing", { orderId: o.id, amountPaid: o.grandTotal }, "cashier1")).status, 201);
+  assert.equal(await done(), 200);
+});
+
+test("extra charges reach the order, the bill and later additions", async () => {
+  const o = await posOrder({ tableNumber: (await newTable()).name });
+  const add = (name, amount, as = "cashier1") => api("POST", `/orders/${o.id}/charges`, { name, amount }, as);
+  assert.equal((await add("", 100)).status, 400);
+  assert.equal((await add("Discount", -100)).status, 400);
+  assert.equal((await add("Cake", 100, "chef1")).status, 403);
+  const both = await Promise.all([add("Cake cutting", 300), add("Decoration", 200)]);
+  assert.ok(both.every((r) => r.status === 200), JSON.stringify(both[0].body));
+  let now = (await api("GET", `/orders/${o.id}`, undefined, "cashier1")).body;
+  assert.equal(now.grandTotal, o.grandTotal + 500);
+  now = (await api("DELETE", `/orders/${o.id}/charges/${now.extraCharges[0].id}`, undefined, "cashier1")).body;
+  assert.equal(now.extraCharges.length, 1);
+  const left = now.extraCharges[0].amount;
+  now = (await api("POST", `/orders/${o.id}/items`, { items: [{ menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 1 }] }, "cashier1")).body;
+  assert.equal(now.grandTotal, now.subtotal + now.taxAmount + now.serviceChargeAmount + left, "dishes added later keep the charge");
+  assert.equal((await api("POST", "/billing", { orderId: o.id, amountPaid: now.grandTotal - 1 }, "cashier1")).status, 400);
+  const bill = (await api("POST", "/billing", { orderId: o.id, amountPaid: now.grandTotal }, "cashier1")).body;
+  assert.equal(bill.grandTotal, now.grandTotal);
+  assert.equal(bill.extraCharges.length, 1);
+  const after = (await add("Late charge", 50)).body;
+  assert.equal(after.paymentStatus, "unpaid", "the rest must be collected");
+  assert.equal((await api("DELETE", `/orders/${o.id}/charges/99`, undefined, "cashier1")).status, 404);
+  assert.equal((await api("PATCH", `/orders/${o.id}/guest`, { customerName: "Ali", customerPhone: "" }, "cashier1")).body.customerName, "Ali");
+});
+
 test("bookings: no past dates, no overbooking", async () => {
   const day = new Date(Date.now() + (20 + Math.floor(Math.random() * 60)) * 864e5).toISOString().slice(0, 10);
   const book = (n, extra = {}) => api("POST", "/reservations", { branchId: branches[0].id, customerName: "Guest", customerPhone: `0300${String(1000000 + n)}`, reservationDate: day, timeSlot: "19:30", guestCount: 30, ...extra });

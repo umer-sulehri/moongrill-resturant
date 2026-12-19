@@ -57,6 +57,7 @@ export * from './orderCreateInput';
 export * from './orderCreateInputChannel';
 export * from './orderCreateInputOrderType';
 export * from './orderCreateInputPaymentMethod';
+export * from './orderExtraChargesItem';
 export * from './orderItemSnapshot';
 export * from './orderLineInput';
 export * from './orderOrderType';

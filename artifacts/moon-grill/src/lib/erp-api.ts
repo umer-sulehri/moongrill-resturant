@@ -305,6 +305,12 @@ export const erpApi = {
   deleteReservation: (id: number) => req<{ deleted: boolean }>(`/reservations/${id}`, { method: "DELETE" }),
 
   // Add new items or attached takeaway parcel to an existing order
+  setOrderGuest: (orderId: number, guest: { name: string; phone: string }) =>
+    req(`/orders/${orderId}/guest`, { method: "PATCH", body: JSON.stringify({ customerName: guest.name, customerPhone: guest.phone }) }),
+  addOrderCharge: (orderId: number, charge: { name: string; amount: number }) =>
+    req(`/orders/${orderId}/charges`, { method: "POST", body: JSON.stringify(charge) }),
+  removeOrderCharge: (orderId: number, chargeId: number) =>
+    req(`/orders/${orderId}/charges/${chargeId}`, { method: "DELETE" }),
   addOrderItems: (
     orderId: number,
     body: {
@@ -447,6 +453,8 @@ export interface OrderBillRecord {
   taxPercent: number;
   taxAmount: number;
   serviceCharge: number;
+  extraCharges?: Array<{ name: string; amount: number }>;
+  dailyNumber?: number | null;
   deliveryFee: number;
   grandTotal: number;
   paymentMethod: string;
@@ -471,7 +479,9 @@ export interface BillingResponse {
     tableLabel: string | null;
     subtotal: number;
     discountAmount: number;
-    deliveryFee: number;
+    extraCharges?: Array<{ name: string; amount: number }>;
+  dailyNumber?: number | null;
+  deliveryFee: number;
     taxAmount: number;
     serviceCharge: number;
     totalAmount: number;
