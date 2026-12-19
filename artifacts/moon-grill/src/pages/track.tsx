@@ -9,6 +9,7 @@ import { SiteLayout, PageHead } from "@/components/site-layout";
 import { Pill } from "@/components/pill";
 import { pkr, METHOD_LABEL, TYPE_LABEL } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { recentOrders } from "@/lib/recent-orders";
 
 export default function Track() {
   const params = useParams<{ orderNumber?: string }>();
@@ -42,9 +43,15 @@ export default function Track() {
       )}
       <div className="mx-auto max-w-4xl px-4 py-10">
         <form className="flex gap-2 max-w-md mx-auto mb-10" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/orders/${q.trim()}`); }}>
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MG-10234" className="h-11 rounded-full bg-card" data-testid="input-track" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MG-2612-AB23CD" className="h-11 rounded-full bg-card" data-testid="input-track" />
           <Button type="submit" className="h-11 rounded-full px-5" data-testid="button-track"><Search className="h-4 w-4 mr-1" />Track</Button>
         </form>
+        {!num && recentOrders().length > 0 && (
+          <div className="mx-auto max-w-md text-center">
+            <p className="text-sm text-muted-foreground">Your recent orders on this phone or computer</p>
+            <div className="mt-3 space-y-2">{recentOrders().map((n) => <button key={n} onClick={() => { setQ(n); nav(`/orders/${n}`); }} className="block w-full rounded-xl border bg-card px-4 py-3 font-mono font-semibold hover:border-primary">{n}</button>)}</div>
+          </div>
+        )}
         {isLoading && <Skeleton className="h-96 rounded-2xl" />}
         {isError && <div className="text-center py-10"><p className="font-display text-2xl">We could not find that order</p><p className="text-muted-foreground mt-1">Check the number and try again.</p><Button variant="outline" className="mt-4 rounded-full" onClick={() => refetch()}>Retry</Button></div>}
         {o && (
@@ -89,7 +96,7 @@ export default function Track() {
                 <h3 className="font-display text-2xl mb-2">Totals</h3>
                 <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{pkr(o.subtotal)}</span></div>
                 {o.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span>- {pkr(o.discountAmount)}</span></div>}
-                <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{pkr(o.taxAmount)}</span></div>
+                {o.taxAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{pkr(o.taxAmount)}</span></div>}
                 {o.serviceChargeAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Service</span><span>{pkr(o.serviceChargeAmount)}</span></div>}
                 {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
                 <div className="flex justify-between font-display text-xl pt-2 border-t"><span>Total</span><span className="text-primary">{pkr(o.grandTotal)}</span></div>

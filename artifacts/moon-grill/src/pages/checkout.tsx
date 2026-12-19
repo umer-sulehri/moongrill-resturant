@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useCreateOrder, useValidateCoupon, type OrderCreateInputOrderType, type OrderCreateInputPaymentMethod } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
@@ -12,36 +12,8 @@ import { useFileUpload } from "@/lib/upload";
 import { img, pkr, uid, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-
-function QrVisual({ value }: { value: string }) {
-  const cells = useMemo(() => {
-    let h = 2166136261;
-    const out: boolean[] = [];
-    for (let i = 0; i < 441; i++) {
-      h ^= value.charCodeAt(i % Math.max(1, value.length)) + i;
-      h = Math.imul(h, 16777619);
-      out.push(((h >>> 0) & 3) === 0 || ((h >>> 3) & 1) === 1);
-    }
-    return out;
-  }, [value]);
-  const finder = (r: number, c: number) => {
-    for (const [fr, fc] of [[0, 0], [0, 14], [14, 0]]) if (r >= fr && r < fr + 7 && c >= fc && c < fc + 7) {
-      const rr = r - fr, cc = c - fc;
-      return rr === 0 || rr === 6 || cc === 0 || cc === 6 || (rr >= 2 && rr <= 4 && cc >= 2 && cc <= 4) ? 1 : 0;
-    }
-    return -1;
-  };
-  return (
-    <svg viewBox="0 0 21 21" className="h-40 w-40 bg-[hsl(40_60%_99%)] p-2 rounded-lg border" shapeRendering="crispEdges">
-      {cells.map((on, i) => {
-        const r = Math.floor(i / 21), c = i % 21;
-        const f = finder(r, c);
-        const fill = f === -1 ? on : f === 1;
-        return fill ? <rect key={i} x={c} y={r} width="1" height="1" fill="hsl(22 28% 13%)" /> : null;
-      })}
-    </svg>
-  );
-}
+import { DishImage } from "@/components/dish-image";
+import { rememberOrder } from "@/lib/recent-orders";
 
 export default function Checkout() {
   const { cart, setQty, removeLine, subtotal, clearCart, branchId } = useStore();
@@ -87,8 +59,15 @@ export default function Checkout() {
     { v: "cod" as const, l: "Cash on Delivery", i: Banknote, on: pc?.codEnabled && orderType === "delivery" },
     { v: "cash_at_restaurant" as const, l: "Cash at Restaurant", i: Store, on: pc?.cashAtRestaurantEnabled && orderType !== "delivery" },
     { v: "bank_transfer" as const, l: "Bank Transfer", i: Landmark, on: pc?.bankTransferEnabled },
-    { v: "qr_payment" as const, l: "QR Payment", i: QrCode, on: pc?.qrPaymentEnabled },
+    { v: "qr_payment" as const, l: "QR Payment", i: QrCode, on: pc?.qrPaymentEnabled && !!pc.qrImageUrl },
   ].filter((p) => p.on);
+  // Less to tap: pick the only sensible choice for the guest.
+  const firstType = types.find((t) => t.on)?.v;
+  const typeOn = types.some((t) => t.v === orderType && t.on);
+  useEffect(() => { if (branch && !typeOn && firstType) setOrderType(firstType); }, [branch, typeOn, firstType]);
+  const firstPay = pays[0]?.v ?? "";
+  const payOn = pays.some((p) => p.v === payment);
+  useEffect(() => { if (!payOn) setPayment(firstPay); }, [payOn, firstPay]);
   const needsReceipt = payment === "bank_transfer" || payment === "qr_payment";
 
   async function onFile(f: File | undefined) {
@@ -118,7 +97,7 @@ export default function Checkout() {
     setErr("");
     if (!branch || !branchId) return setErr("Select a branch first.");
     if (!branch.acceptingOrders) return setErr("This branch is not accepting orders right now.");
-    if (!name.trim() || phone.trim().length < 5) return setErr("Please add your name and a valid phone number.");
+    if (!name.trim() || phone.replace(/\D/g, "").length < 10) return setErr("Please add your name and a full phone number, like 0300 1234567.");
     if (orderType === "delivery") {
       if (!zone) return setErr("Choose your delivery zone.");
       if (!address.trim()) return setErr("Add your delivery address.");
@@ -147,7 +126,7 @@ export default function Checkout() {
         items: cart.map((l) => ({ menuItemId: l.menuItemId, variantId: l.variantId, addonOptionIds: l.addonOptionIds, quantity: l.quantity, specialInstructions: l.specialInstructions || null })),
       },
     }, {
-      onSuccess: (o) => { clearCart(); idemKey.current = uid(); nav(`/orders/${o.orderNumber}?new=1`); },
+      onSuccess: (o) => { rememberOrder(o.orderNumber); clearCart(); idemKey.current = uid(); nav(`/orders/${o.orderNumber}?new=1`); },
       onError: (e) => setErr(errMsg(e)),
     });
   }
@@ -173,7 +152,7 @@ export default function Checkout() {
             {step(1, "How would you like it?")}
             <div className="grid sm:grid-cols-3 gap-3">
               {types.map((t) => (
-                <button key={t.v} disabled={!t.on} onClick={() => { setOrderType(t.v); setPayment(""); }} data-testid={`button-type-${t.v}`}
+                <button key={t.v} disabled={!t.on} onClick={() => { setOrderType(t.v); }} data-testid={`button-type-${t.v}`}
                   className={cn("rounded-xl border p-4 text-left transition-all disabled:opacity-40", orderType === t.v ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-accent")}>
                   <t.i className="h-5 w-5 text-primary" /><p className="font-semibold mt-2">{t.l}</p><p className="text-xs text-muted-foreground">{t.on ? t.d : "Unavailable"}</p>
                 </button>
@@ -237,7 +216,7 @@ export default function Checkout() {
             )}
             {payment === "qr_payment" && pc && (
               <div className="mt-5 rounded-xl bg-secondary/60 p-5 flex flex-col sm:flex-row gap-5 items-center rise">
-                <QrVisual value={pc.qrCodeValue || branch?.name || "moongrill"} />
+                <img src={img(pc.qrImageUrl)} alt="Payment QR code" className="h-48 w-48 rounded-lg border bg-white object-contain p-2" />
                 <div className="text-sm"><p className="font-semibold">{pc.qrCodeLabel}</p><p className="font-mono text-xs mt-1 break-all">{pc.qrCodeValue}</p><p className="text-muted-foreground mt-2">{pc.qrInstructions}</p><p className="mt-2">Amount: <b>{pkr(total)}</b></p></div>
               </div>
             )}
@@ -259,7 +238,7 @@ export default function Checkout() {
           <div className="p-4 max-h-80 overflow-y-auto space-y-3">
             {cart.map((l) => (
               <div key={l.key} className="flex gap-3">
-                <img src={img(l.imageUrl)} alt="" className="h-12 w-12 rounded-lg object-cover" />
+                <DishImage url={l.imageUrl} name={l.name} className="h-12 w-12 shrink-0 rounded-lg" />
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between text-sm"><span className="font-medium truncate">{l.name}</span><span>{pkr(l.unitPrice * l.quantity)}</span></div>
                   <p className="text-xs text-muted-foreground truncate">{[l.variantName, ...l.addonLabels].filter(Boolean).join(" · ")}</p>
@@ -283,7 +262,7 @@ export default function Checkout() {
           <div className="p-6 border-t space-y-2 text-sm">
             <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{pkr(subtotal)}</span></div>
             {disc > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span>- {pkr(disc)}</span></div>}
-            <div className="flex justify-between"><span className="text-muted-foreground">Tax ({branch?.taxRatePercent ?? 0}%)</span><span>{pkr(tax)}</span></div>
+            {tax > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Tax ({branch?.taxRatePercent ?? 0}%)</span><span>{pkr(tax)}</span></div>}
             {service > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Service ({branch?.serviceChargePercent}%)</span><span>{pkr(service)}</span></div>}
             {orderType === "delivery" && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(deliveryFee)}</span></div>}
             <div className="flex justify-between text-xl font-display pt-3 border-t"><span>Total</span><span className="text-primary" data-testid="text-total">{pkr(total)}</span></div>

@@ -17,7 +17,9 @@ export default function Reservations() {
   const { branchId, setBranchPickerOpen } = useStore();
   const { branch } = useCurrentBranch();
   const create = useCreateReservation();
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = now.toLocaleDateString("sv-SE");
+  const passed = (s: string) => date === today && s <= now.toTimeString().slice(0, 5);
   const [date, setDate] = useState(today);
   const [slot, setSlot] = useState("");
   const [guests, setGuests] = useState(4);
@@ -33,10 +35,10 @@ export default function Reservations() {
     e.preventDefault();
     setErr("");
     if (!branchId) return setBranchPickerOpen(true);
-    if (!slot) return setErr("Pick a time slot.");
-    if (!name.trim() || phone.trim().length < 5) return setErr("Add your name and phone.");
+    if (!slot || passed(slot)) return setErr("Pick a time slot.");
+    if (!name.trim() || phone.replace(/\D/g, "").length < 10) return setErr("Add your name and a full phone number, like 0300 1234567.");
     create.mutate({ data: { branchId, reservationDate: date, timeSlot: slot, guestCount: guests, customerName: name.trim(), customerPhone: phone.trim(), customerEmail: email.trim() || null, seatingPreference: seat || null, specialRequest: req.trim() || null } }, {
-      onSuccess: (r) => setDone(r),
+      onSuccess: (r) => { setDone(r); requestAnimationFrame(() => document.getElementById("booking")?.scrollIntoView({ block: "center" })); },
       onError: (e) => setErr(errMsg(e)),
     });
   }
@@ -54,7 +56,7 @@ export default function Reservations() {
           </div>
         </div>
         {done ? (
-          <div className="rounded-[2rem] border bg-card p-10 text-center self-center rise">
+          <div id="booking" className="rounded-[2rem] border bg-card p-10 text-center self-center rise">
             <CalendarCheck className="h-14 w-14 text-primary mx-auto" />
             <p className="text-xs uppercase tracking-[0.3em] text-primary mt-6">Booked</p>
             <h2 className="font-display text-4xl mt-2">See you on {new Date(done.reservationDate).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</h2>
@@ -76,7 +78,7 @@ export default function Reservations() {
               </div>
             </div>
             <div><Label>Time</Label>
-              <div className="mt-2 grid grid-cols-4 gap-2">{SLOTS.map((s) => <button type="button" key={s} onClick={() => setSlot(s)} data-testid={`button-slot-${s}`} className={cn("rounded-lg border py-2 text-sm transition-all", slot === s ? "bg-primary text-primary-foreground border-primary" : "hover:border-primary")}>{s}</button>)}</div>
+              <div className="mt-2 grid grid-cols-4 gap-2">{SLOTS.map((s) => <button type="button" key={s} disabled={passed(s)} onClick={() => setSlot(s)} data-testid={`button-slot-${s}`} className={cn("rounded-lg border py-2 text-sm transition-all disabled:opacity-30", slot === s ? "bg-primary text-primary-foreground border-primary" : "hover:border-primary")}>{s}</button>)}</div>
             </div>
             <div><Label>Seating preference</Label>
               <div className="mt-2 flex flex-wrap gap-2">{SEATING.map((s) => <button type="button" key={s} onClick={() => setSeat(seat === s ? "" : s)} className={cn("rounded-full border px-3 py-1.5 text-sm", seat === s ? "bg-accent border-accent" : "hover:border-accent")}>{s}</button>)}</div>
