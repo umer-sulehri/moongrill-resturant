@@ -808,6 +808,8 @@ router.get("/kitchen/tickets", async (req: Request, res: Response) => {
     const now = Date.now();
 
     const tickets = hydrated
+      // Everything is on the table already, so the kitchen has nothing left to do.
+      .filter((o) => o.items.some((it) => !["served", "voided"].includes(it.kitchenStatus)))
       .map((o) => {
         const filteredItems =
           station && station !== "All"
@@ -854,16 +856,42 @@ router.patch(
         res.status(400).json({ error: "Invalid kitchenStatus" });
         return;
       }
-      const [updated] = await db
-        .update(orderItemsTable)
-        .set({ kitchenStatus })
-        .where(
-          and(
-            eq(orderItemsTable.id, itemId),
-            eq(orderItemsTable.orderId, Number(req.params.id)),
-          ),
-        )
-        .returning();
+      const orderId = Number(req.params.id);
+      const updated = await db.transaction(async (tx) => {
+        const [order] = await tx
+          .select({ status: ordersTable.status })
+          .from(ordersTable)
+          .where(eq(ordersTable.id, orderId))
+          .for("update");
+        const [item] = await tx
+          .update(orderItemsTable)
+          .set({ kitchenStatus })
+          .where(and(eq(orderItemsTable.id, itemId), eq(orderItemsTable.orderId, orderId)))
+          .returning();
+        if (!order || !item) return undefined;
+        // The order follows its dishes: ready with the last dish, and cooking again if one goes back.
+        if (["accepted", "preparing", "ready"].includes(order.status)) {
+          const dishes = (
+            await tx
+              .select({ s: orderItemsTable.kitchenStatus })
+              .from(orderItemsTable)
+              .where(eq(orderItemsTable.orderId, orderId))
+          ).filter((d) => d.s !== "voided");
+          const done = (s: string) => s === "ready" || s === "served";
+          const next =
+            dishes.length && dishes.every((d) => done(d.s))
+              ? "ready"
+              : kitchenStatus === "preparing" || order.status === "ready"
+                ? "preparing"
+                : order.status;
+          if (next !== order.status)
+            await tx
+              .update(ordersTable)
+              .set({ status: next, updatedAt: new Date() })
+              .where(eq(ordersTable.id, orderId));
+        }
+        return item;
+      });
       if (!updated) {
         res.status(404).json({ error: "Order item not found" });
         return;
@@ -892,6 +920,8 @@ router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
       // A finished, cancelled or dispatched order must not jump back to the kitchen.
       if (!order || ["completed", "cancelled", "dispatched"].includes(order.status))
         return false;
+      if (next === "served" && order.status !== "ready")
+        throw new HttpError(409, "The kitchen is still cooking this order.");
       await tx
         .update(orderItemsTable)
         .set({ kitchenStatus: next })
@@ -914,6 +944,10 @@ router.post("/orders/:id/items/bump", async (req: Request, res: Response) => {
     }
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     res.status(400).json({ error: (err as Error).message });
   }
 });

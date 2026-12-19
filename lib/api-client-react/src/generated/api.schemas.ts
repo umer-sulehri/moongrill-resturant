@@ -477,6 +477,8 @@ export interface OrderItemSnapshot {
   /** @nullable */
   specialInstructions?: string | null;
   kitchenStation: string;
+  /** queued, preparing, ready, served or voided */
+  kitchenStatus?: string;
   addons: OrderAddonSnapshot[];
 }
 

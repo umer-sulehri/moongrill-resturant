@@ -127,3 +127,12 @@ export function since(when: string) {
   return `${days} day${days === 1 ? "" : "s"}`;
 }
 export const ago = (when: string) => (Date.now() - new Date(when).getTime() < 60000 ? "Just now" : `${since(when)} ago`);
+
+type Cooking = { status: string; items: Array<{ kitchenStatus?: string }> };
+/** Every dish is cooked. The order may say so itself, or each of its dishes. */
+export const isReady = (o: Cooking) => {
+  const dishes = o.items.filter((i) => i.kitchenStatus !== "voided");
+  return o.status === "ready" || (["accepted", "preparing"].includes(o.status) && dishes.length > 0 && dishes.every((i) => i.kitchenStatus === "ready" || i.kitchenStatus === "served"));
+};
+export const isServed = (o: Cooking) => o.items.some((i) => i.kitchenStatus === "served") && o.items.every((i) => ["served", "voided"].includes(i.kitchenStatus ?? ""));
+export const stageOf = (o: Cooking) => (isReady(o) ? (isServed(o) ? "Served" : "Ready") : STAGE[o.status] ?? o.status);

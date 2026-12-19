@@ -329,11 +329,11 @@ export function AdminLayout({
           <button className={cn("-m-2 p-2", !fullScreen && "lg:hidden")} aria-label="Open menu" onClick={() => setOpen(true)}>
             {open ? <X /> : <MenuIcon />}
           </button>
-          <div className="min-w-0">
+          <div className={fullScreen ? "shrink-0 max-w-[55%] md:max-w-44 lg:max-w-56" : "min-w-0"}>
             <h1 className="font-display text-2xl leading-none truncate">{title}</h1>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">{scoped ? scoped.name : "All branches"} · {user.fullName}</p>
           </div>
-          <div id="page-actions" className="ml-auto flex items-center gap-2">{actions}</div>
+          <div id="page-actions" className={cn("ml-auto flex items-center gap-2", fullScreen && "min-w-0 flex-1 justify-end")}>{actions}</div>
         </header>
         {previewing && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 sm:px-6 no-print" data-testid="banner-preview">

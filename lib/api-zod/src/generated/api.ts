@@ -1026,6 +1026,7 @@ export const ListOrdersResponseItem = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1140,6 +1141,7 @@ export const CreateOrderResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1213,6 +1215,7 @@ export const TrackOrderResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1286,6 +1289,7 @@ export const GetOrderResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1365,6 +1369,7 @@ export const UpdateOrderStatusResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1443,6 +1448,7 @@ export const VerifyOrderPaymentResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -1485,6 +1491,7 @@ export const ListKitchenTicketsResponseItem = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),
@@ -2030,6 +2037,7 @@ export const GetAdminDashboardResponse = zod.object({
   "lineTotal": zod.number(),
   "specialInstructions": zod.string().nullish(),
   "kitchenStation": zod.string(),
+  "kitchenStatus": zod.string().optional().describe('queued, preparing, ready, served or voided'),
   "addons": zod.array(zod.object({
   "addonOptionId": zod.int(),
   "groupName": zod.string(),

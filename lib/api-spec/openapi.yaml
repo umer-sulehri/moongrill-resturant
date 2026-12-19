@@ -1907,6 +1907,9 @@ components:
           type: ["string", "null"]
         kitchenStation:
           type: string
+        kitchenStatus:
+          type: string
+          description: queued, preparing, ready, served or voided
         addons:
           type: array
           items:

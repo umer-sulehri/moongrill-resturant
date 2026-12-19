@@ -460,6 +460,32 @@ test("an advance on a delivery: the rider brings only the rest, and finance coun
   assert.deepEqual(await q("select payments, payment_status from orders where id = $1", [web.id]), [{ payments: [], payment_status: "unpaid" }]);
 });
 
+test("an order is ready with its last dish, and leaves the kitchen when it is served", async () => {
+  const line = { menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 1 };
+  const o = await posOrder({ tableNumber: (await newTable()).name, items: [line, { ...line, specialInstructions: "No onions" }] });
+  const status = async () => (await api("GET", `/orders/${o.id}`, undefined, "cashier1")).body.status;
+  const mark = (i, kitchenStatus) => api("PATCH", `/orders/${o.id}/items/${o.items[i].id}/kitchen-status`, { kitchenStatus }, "chef1").then((r) => r.status);
+  const serve = () => api("POST", `/orders/${o.id}/items/bump`, { kitchenStatus: "served" }, "cashier1").then((r) => r.status);
+  const inKitchen = async () => (await api("GET", "/kitchen/tickets", undefined, "chef1")).body.some((t) => t.orderId === o.id);
+  await mark(0, "preparing");
+  assert.equal(await status(), "preparing");
+  await mark(0, "ready");
+  assert.equal(await status(), "preparing", "one dish is still missing");
+  assert.equal(await serve(), 409);
+  await mark(1, "ready");
+  assert.equal(await status(), "ready");
+  await mark(1, "preparing");
+  assert.equal(await status(), "preparing");
+  await mark(1, "ready");
+  assert.equal(await inKitchen(), true);
+  assert.equal(await serve(), 200);
+  assert.equal(await inKitchen(), false);
+  assert.equal(await status(), "ready", "served, and still open until it is paid");
+  await api("POST", `/orders/${o.id}/items`, { items: [line] }, "cashier1");
+  assert.equal(await status(), "preparing");
+  assert.equal(await inKitchen(), true, "a dish added later goes to the kitchen");
+});
+
 test("takeaway can be paid when it is collected", async () => {
   const o = await posOrder({ orderType: "pickup", payLater: true });
   assert.equal(o.paymentStatus, "unpaid");

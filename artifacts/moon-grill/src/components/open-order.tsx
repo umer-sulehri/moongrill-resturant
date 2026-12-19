@@ -10,7 +10,7 @@ import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { useStaff } from "@/lib/staff";
 import { cn } from "@/lib/utils";
-import { PAY, advancePaid, ago, errMsg, leftToPay, orderLabel, payLabel, pkr, STAGE } from "@/lib/format";
+import { PAY, advancePaid, ago, errMsg, leftToPay, orderLabel, payLabel, pkr, isReady, isServed, stageOf } from "@/lib/format";
 
 const CHARGES = ["Packing", "Service", "Decoration"];
 type Warn = (title: string, text: string) => void;
@@ -58,7 +58,7 @@ export function OrderSoFar({ order: o, warn }: { order: Order; warn: Warn }) {
     <div data-testid="pos-so-far">
       <div className="space-y-2 bg-secondary/40 px-4 py-2.5 text-sm">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium">{STAGE[o.status] ?? o.status}</span>
+          <span className="font-medium">{stageOf(o)}</span>
           <span className={o.paymentStatus === "verified" ? "font-semibold text-emerald-700" : "font-semibold text-amber-800"}>{o.paymentStatus === "verified" ? "Paid" : advancePaid(o) ? `${pkr(advancePaid(o))} paid` : "Not paid"}</span>
         </div>
         <p className="text-muted-foreground" data-testid="pos-ordered-at">Ordered {ago(o.createdAt).toLowerCase()}, at {new Date(o.createdAt).toLocaleTimeString([], { timeStyle: "short" })}</p>
@@ -154,11 +154,12 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
   const deliver = (body: Record<string, unknown>, done?: string) =>
     run.mutate(() => opsApi.updateDeliveryOrder(o.id, body), { onSuccess: () => { if (done) onFinished(done); } });
   const riderLeaves = () => {
-    if (o.status !== "ready" && !confirm("The kitchen has not marked this order ready. Send it with the rider anyway?")) return;
+    if (!isReady(o) && !confirm("The kitchen has not marked this order ready. Send it with the rider anyway?")) return;
     deliver({ deliveryStatus: "out_for_delivery" });
   };
+  const serve = () => run.mutate(() => opsApi.bumpOrderItems(o.id, "served"));
   const finish = () => {
-    if (["accepted", "preparing"].includes(o.status) && !confirm("The kitchen has not marked this order ready. Finish it anyway?")) return;
+    if (!isReady(o) && !confirm("The kitchen has not marked this order ready. Finish it anyway?")) return;
     move("completed", `${orderLabel(o)} is finished`);
   };
 
@@ -204,6 +205,9 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
           )}
           <div className="flex items-baseline justify-between font-bold"><span>Total</span><span className="text-xl tabular-nums" data-testid="pos-order-total">{pkr(o.grandTotal)}</span></div>
           {!paid && before > 0 && <div className="flex items-baseline justify-between text-sm font-bold text-amber-800"><span>Left to pay</span><span className="text-base tabular-nums" data-testid="pos-left">{pkr(left)}</span></div>}
+          {o.orderType === "dine_in" && o.status === "ready" && !isServed(o) && form !== "pay" && can("orders.manage") && (
+            <Button type="button" className="h-11 w-full bg-emerald-700 text-base font-bold hover:bg-emerald-800" disabled={busy} onClick={serve} data-testid="pos-serve">Food is on the table</Button>
+          )}
           {form === "pay" ? (
             <div className="space-y-2">
               <p className="text-sm font-medium">You received {pkr(left)} by:</p>
