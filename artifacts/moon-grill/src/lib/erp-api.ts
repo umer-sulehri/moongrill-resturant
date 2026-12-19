@@ -44,6 +44,8 @@ export interface InventoryItemRecord {
   sku: string;
   name: string;
   category: string;
+  icon: string | null;
+  imageUrl: string | null;
   unit: string;
   currentStock: number;
   minStock: number;
@@ -73,8 +75,82 @@ export interface StockMovementRecord {
   createdAt: string;
 }
 
+export interface StoreRecord {
+  id: number;
+  branchId: number | null;
+  name: string;
+  code: string | null;
+  icon: string | null;
+  imageUrl: string | null;
+  storeType: "main" | "store" | "kitchen_center";
+}
+
+export interface RawCategory {
+  id: number;
+  name: string;
+  icon: string | null;
+  imageUrl: string | null;
+}
+
+export interface StoreBalance {
+  id: number;
+  storeId: number;
+  inventoryItemId: number;
+  quantity: number;
+  keepQuantity: number;
+}
+
+/** What to buy of one item: for each center, and to fill the store again. */
+export interface BuyPlan {
+  inventoryItemId: number;
+  centers: Array<{ storeId: number; have: number; keep: number; short: number; buy: number }>;
+  need: number;
+  canGiveNow: number;
+  onOrder: number;
+  forCenters: number;
+  forStore: number;
+  buy: number;
+}
+
+export interface LedgerRow {
+  id: number;
+  inventoryItemId: number;
+  movementType: string;
+  quantity: number;
+  unit: string;
+  totalCost: number;
+  reference: string | null;
+  reason: string | null;
+  actor: string | null;
+  fromStoreName: string | null;
+  toStoreName: string | null;
+  storeId: number | null;
+  centerId: number | null;
+  createdAt: string;
+  balance: number;
+}
+
+export interface UsageRow {
+  storeId: number;
+  inventoryItemId: number;
+  opening: number;
+  got: number;
+  used: number;
+  wasted: number;
+  returned: number;
+  corrected: number;
+  closing: number;
+  usedCost: number;
+  wastedCost: number;
+}
+
 export interface InventoryResponse {
   items: InventoryItemRecord[];
+  stores: StoreRecord[];
+  rawCategories: RawCategory[];
+  storeBalances: StoreBalance[];
+  toBuy: BuyPlan[];
+  menuCategories: Array<{ id: number; name: string; centerCode: string | null }>;
   movements: StockMovementRecord[];
   alerts: {
     lowStockCount: number;
@@ -101,6 +177,10 @@ export interface RecipeRecord {
   profitMarginPercent: number;
   foodCostPercent: number;
   kitchenStation: string;
+  imageUrl: string | null;
+  centerCode: string | null;
+  /** The recipe's own center, or the one of its menu part. */
+  usesCenterCode: string | null;
   ingredients: Array<{
     id: number;
     inventoryItemId: number;
@@ -114,9 +194,12 @@ export interface RecipeRecord {
 }
 
 export interface PurchasingResponse {
+  vendorCategories: Array<{ id: number; name: string }>;
   suppliers: Array<{
     id: number;
     name: string;
+    category: string;
+    isActive: boolean;
     contactPerson: string | null;
     phone: string;
     email: string | null;
@@ -136,6 +219,10 @@ export interface PurchasingResponse {
     branchId: number | null;
     status: string;
     expectedDate: string | null;
+    purchaseDate: string | null;
+    collectorName: string | null;
+    receivingStore: string | null;
+    receivedBy: string | null;
     invoiceNumber: string | null;
     totalAmount: number;
     paidAmount: number;
@@ -149,6 +236,7 @@ export interface PurchasingResponse {
       unitCost: number;
       lineTotal: number;
       expiryDate?: string | null;
+      receivedQuantity?: number;
     }>;
     createdAt: string;
     receivedAt: string | null;
@@ -300,6 +388,25 @@ export const erpApi = {
       body: JSON.stringify(body),
     }),
 
+  giveStock: (body: { fromStoreId?: number; toStoreId: number; lines: Array<{ inventoryItemId: number; quantity: number }>; reason?: string }) =>
+    req("/inventory/stock-out", { method: "POST", body: JSON.stringify(body) }),
+  countStock: (storeId: number, lines: Array<{ inventoryItemId: number; left: number }>) =>
+    req<{ changed: number }>("/inventory/count", { method: "POST", body: JSON.stringify({ storeId, lines }) }),
+  setKeep: (storeId: number, inventoryItemId: number, keep: number) =>
+    req("/inventory/levels", { method: "POST", body: JSON.stringify({ storeId, inventoryItemId, keep }) }),
+  getLedger: (branchId: number, inventoryItemId: number | null, place: string) =>
+    req<LedgerRow[]>(`/inventory/ledger?branchId=${branchId}${inventoryItemId ? `&inventoryItemId=${inventoryItemId}` : ""}${place ? `&place=${place}` : ""}`),
+  getUsage: (branchId: number, from: string, to: string) =>
+    req<{ rows: UsageRow[] }>(`/inventory/usage?branchId=${branchId}&from=${from}&to=${to}`),
+  /** kind is "stores" or "categories". Without an id it adds a new one. */
+  saveStockPart: (kind: "stores" | "categories", id: number | null, body: Record<string, unknown>) =>
+    req(`/inventory/${kind}${id ? `/${id}` : ""}`, { method: id ? "PATCH" : "POST", body: JSON.stringify(body) }),
+  deleteCategory: (id: number) => req(`/inventory/categories/${id}`, { method: "DELETE" }),
+  setDishCenter: (menuCategoryId: number, centerCode: string | null) =>
+    req("/inventory/dish-centers", { method: "POST", body: JSON.stringify({ menuCategoryId, centerCode }) }),
+  setRecipeCenter: (id: number, centerCode: string | null) =>
+    req(`/recipes/${id}`, { method: "PATCH", body: JSON.stringify({ centerCode }) }),
+
   // Tables & Reservations delete helpers
   deleteTable: (id: number) => req<{ deleted: boolean }>(`/tables/${id}`, { method: "DELETE" }),
   deleteReservation: (id: number) => req<{ deleted: boolean }>(`/reservations/${id}`, { method: "DELETE" }),
@@ -348,11 +455,9 @@ export const erpApi = {
     req<{ deleted: boolean }>(`/purchasing/suppliers/${id}`, { method: "DELETE" }),
   createPurchaseOrder: (body: Record<string, unknown>) =>
     req("/purchasing/orders", { method: "POST", body: JSON.stringify(body) }),
-  receivePurchaseOrder: (id: number, invoiceNumber?: string) =>
-    req(`/purchasing/orders/${id}/receive`, {
-      method: "POST",
-      body: JSON.stringify({ invoiceNumber }),
-    }),
+  receivePurchaseOrder: (id: number, body: Record<string, unknown>) =>
+    req(`/purchasing/orders/${id}/receive`, { method: "POST", body: JSON.stringify(body) }),
+  cancelPurchaseOrder: (id: number) => req(`/purchasing/orders/${id}/cancel`, { method: "POST", body: "{}" }),
   recordSupplierPayment: (body: Record<string, unknown>) =>
     req("/purchasing/payments", { method: "POST", body: JSON.stringify(body) }),
 

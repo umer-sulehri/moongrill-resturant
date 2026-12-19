@@ -1,650 +1,330 @@
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, ClipboardCheck, Pencil, Plus, Send, Trash2, Undo2 } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { CountBox, GiveBox, ItemBox, KeepInput, MoveBox, PartBox } from "@/components/stock/actions";
+import { amountAt, Box, Btn, CategoryTiles, Empty, input, isCenter, num, Pic, PicTabs, qty, useInventory, useSave, useStockBranch } from "@/components/stock/parts";
+import { erpApi, type BuyPlan, type InventoryItemRecord, type InventoryResponse, type LedgerRow, type RawCategory, type StoreRecord, type UsageRow } from "@/lib/erp-api";
+import { rs, todayLocal } from "@/lib/format";
 import { useStaff } from "@/lib/staff";
-import { useAdminScope } from "@/lib/store";
-import { erpApi } from "@/lib/erp-api";
-import { opsApi } from "@/lib/ops-api";
-import { rs } from "@/lib/format";
-import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X, Send, Warehouse } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-const CATEGORIES = ["Meat & Poultry", "Spices & Dry Goods", "Dairy & Cheese", "Produce", "Packaging", "Beverages"];
-const UNITS = ["kg", "g", "litre", "ml", "piece", "pack"];
+type Open =
+  | { box: "give"; to?: StoreRecord; first?: InventoryItemRecord; lines?: Array<{ id: number; quantity: number }> }
+  | { box: "count"; store: StoreRecord; only?: InventoryItemRecord }
+  | { box: "move"; store: StoreRecord; item: InventoryItemRecord; kind: "wastage" | "stock_return" }
+  | { box: "item"; item?: InventoryItemRecord }
+  | { box: "look"; item: InventoryItemRecord }
+  | { box: "part"; kind: "stores" | "categories"; part?: RawCategory | StoreRecord; storeType?: "store" | "kitchen_center" };
+type Tab = "places" | "buy" | "ledger" | "setup";
+interface Common { data: InventoryResponse; branchId: number; canChange: boolean; open: (o: Open) => void }
+
+/** What a center can be given right now for one item it is short of, when the store cannot cover everyone. */
+const giveShare = (p: BuyPlan, short: number) => (p.need ? Math.floor(((short * p.canGiveNow) / p.need) * 1000) / 1000 : 0);
 
 export default function InventoryPage() {
-  const { scope } = useAdminScope();
-  const { toast } = useToast();
   const { can } = useStaff();
-  const qc = useQueryClient();
-  const [tab, setTab] = useState<"stock" | "stores" | "movements" | "wastage">("stock");
-  const [selectedCat, setSelectedCat] = useState<string>("all");
-  const [stockOutForm, setStockOutForm] = useState({ inventoryItemId: "", toStoreName: "BarbiQ", quantity: "1", reason: "", actor: "Storekeeper" });
-  const [newRawCat, setNewRawCat] = useState("");
-  const [showAdd, setShowAdd] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [moveModal, setMoveModal] = useState<{ itemId: number; itemName: string; unit: string; defaultType: string } | null>(null);
-
-  const { data, isLoading } = useQuery({
-    queryKey: ["erp", "inventory", scope],
-    queryFn: () => erpApi.getInventory(scope),
-  });
-  const { data: purchasing } = useQuery({
-    queryKey: ["erp", "purchasing", scope],
-    queryFn: () => erpApi.getPurchasing(scope),
-    enabled: can("purchasing.manage", "inventory.manage"),
-  });
-
-  // Add item form
-  const [form, setForm] = useState({
-    sku: "",
-    name: "",
-    category: "Meat & Poultry",
-    unit: "kg",
-    currentStock: "0",
-    minStock: "5",
-    reorderQty: "20",
-    unitCost: "0",
-    supplierId: "",
-    expiryDate: "",
-  });
-
-  // Stock movement / wastage form
-  const [moveForm, setMoveForm] = useState({
-    movementType: "manual_adjustment",
-    quantity: "1",
-    reason: "",
-    reference: "",
-    expiryDate: "",
-  });
-
-  const addItem = useMutation({
-    mutationFn: () => {
-      const payload = {
-        branchId: scope,
-        sku: form.sku || `ING-${Date.now().toString().slice(-4)}`,
-        name: form.name,
-        category: form.category,
-        unit: form.unit,
-        currentStock: Number(form.currentStock) || 0,
-        minStock: Number(form.minStock) || 5,
-        reorderQty: Number(form.reorderQty) || 20,
-        unitCost: Number(form.unitCost) || 0,
-        supplierId: form.supplierId ? Number(form.supplierId) : null,
-        expiryDate: form.expiryDate || null,
-      };
-      return editingId ? erpApi.updateInventoryItem(editingId, payload) : erpApi.createInventoryItem(payload);
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-      setShowAdd(false);
-      setEditingId(null);
-      setForm({ sku: "", name: "", category: "Meat & Poultry", unit: "kg", currentStock: "0", minStock: "5", reorderQty: "20", unitCost: "0", supplierId: "", expiryDate: "" });
-      toast({ title: editingId ? "Ingredient updated" : "Ingredient added to inventory" });
-    },
-    onError: (e: Error) => toast({ title: "Failed to save item", description: e.message, variant: "destructive" }),
-  });
-
-  const deleteItem = useMutation({
-    mutationFn: (id: number) => erpApi.deleteInventoryItem(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-      toast({ title: "Ingredient deleted" });
-    },
-    onError: (e: Error) => toast({ title: "Could not delete", description: e.message, variant: "destructive" }),
-  });
-
-  const recordMove = useMutation({
-    mutationFn: () =>
-      erpApi.recordStockMovement({
-        inventoryItemId: moveModal!.itemId,
-        movementType: moveForm.movementType,
-        quantity: Number(moveForm.quantity),
-        reason: moveForm.reason || "Stock adjustment",
-        reference: moveForm.reference || null,
-        expiryDate: moveForm.expiryDate || undefined,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-      qc.invalidateQueries({ queryKey: ["erp", "finance"] });
-      setMoveModal(null);
-      toast({ title: "Stock movement recorded" });
-    },
-    onError: (e: Error) => toast({ title: "Failed to record movement", description: e.message, variant: "destructive" }),
-  });
-
-  const items = data?.items ?? [];
-  const movements = data?.movements ?? [];
-  const wastageList = movements.filter((m) => m.movementType === "wastage" || m.movementType === "damage");
-  const alerts = data?.alerts;
+  const { branchId, choice } = useStockBranch();
+  const { data, isLoading, error } = useInventory(branchId);
+  const [tab, setTab] = useState<Tab>("places");
+  const [placeId, setPlaceId] = useState<number | null>(null);
+  const [box, setBox] = useState<Open | null>(null);
+  const [ledgerItem, setLedgerItem] = useState<number | null>(null);
+  const canChange = can("inventory.manage");
+  const { data: buying } = useQuery({ queryKey: ["erp", "purchasing", branchId], queryFn: () => erpApi.getPurchasing(branchId), enabled: can("purchasing.manage", "inventory.manage") && branchId !== null });
+  const close = () => setBox(null);
+  const place = data?.stores.find((s) => s.id === placeId) ?? data?.stores.find((s) => s.storeType === "main");
 
   return (
-    <AdminLayout
-      title="Stock"
-      requiredPermission="inventory.view"
-      actions={
-        <button
-          onClick={() => setShowAdd(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3.5 py-2 text-xs font-medium hover:opacity-90"
-        >
-          <Plus className="h-3.5 w-3.5" /> Add Ingredient
-        </button>
-      }
-    >
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
-        <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Stock Valuation</span>
-            <Package className="h-4 w-4 text-primary" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold text-primary">{rs(alerts?.totalValuation ?? 0)}</p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">{items.length} tracked ingredients</p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Low Stock Alerts</span>
-            <AlertTriangle className="h-4 w-4 text-amber-600" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold text-amber-700">{alerts?.lowStockCount ?? 0}</p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">Below minimum threshold</p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Expiring / Expired</span>
-            <Clock className="h-4 w-4 text-rose-600" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold text-rose-700">
-            {(alerts?.expiringSoonCount ?? 0) + (alerts?.expiredCount ?? 0)}
-          </p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">Within 7 days or expired</p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Wastage cost</span>
-            <Trash2 className="h-4 w-4 text-muted-foreground" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold">{rs(alerts?.totalWastageCost ?? 0)}</p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">{wastageList.length} logged incidents</p>
-        </div>
-      </div>
+    <AdminLayout title="Stock" requiredPermission="inventory.view" actions={canChange && data && (
+      <Btn tone="main" onClick={() => setBox({ box: "give" })} data-testid="give-open"><Send className="h-4 w-4" /> Give to a center</Btn>
+    )}>
+      {choice}
+      <PicTabs<Tab> value={tab} onChange={setTab} tabs={[
+        { id: "places", label: "Store and centers", icon: "🏬" },
+        { id: "buy", label: "What to buy", icon: "🛒", count: data?.toBuy.filter((p) => p.buy > 0).length },
+        { id: "ledger", label: "Ledger", icon: "📒" },
+        ...(canChange ? [{ id: "setup" as const, label: "Set up", icon: "⚙️" }] : []),
+      ]} />
+      {isLoading || (!data && !error) ? <div className="p-10 text-center text-muted-foreground">Loading stock…</div>
+        : !data || !place || !branchId ? <Empty icon="⚠️">{(error as Error)?.message ?? "Could not load the stock."}</Empty>
+        : <Screen {...{ data, branchId, canChange, open: setBox, tab, place, setPlaceId, ledgerItem, setLedgerItem }} />}
 
-      {/* Low Stock & Expiry Notification Banner */}
-      {items.some((i) => i.isLowStock || i.expiryStatus !== "ok") && (
-        <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50/90 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-            <AlertTriangle className="h-4 w-4 text-amber-700" /> Action Required — Stock & Expiry Alerts
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {items
-              .filter((i) => i.isLowStock || i.expiryStatus !== "ok")
-              .map((i) => (
-                <span key={i.id} className="inline-flex items-center gap-1.5 rounded-full bg-white border border-amber-200 px-3 py-1 text-xs">
-                  <span className="font-medium">{i.name}</span>
-                  {i.isLowStock && <span className="text-amber-700 font-mono">Low ({i.currentStock}/{i.minStock} {i.unit})</span>}
-                  {i.expiryStatus !== "ok" && (
-                    <span className="text-rose-700 font-mono">
-                      {i.expiryStatus === "expired" ? "Expired" : `Exp ${i.expiryDate}`}
-                    </span>
-                  )}
-                </span>
-              ))}
-          </div>
-        </div>
-      )}
-
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 mb-4">
-        {[
-          { id: "stock", label: `Raw Materials & Ledger (${items.length})` },
-          { id: "stores", label: "Stores & 8 Kitchen Centers (Stock Out)" },
-          { id: "movements", label: `Stock In / Out Ledger (${movements.length})` },
-          { id: "wastage", label: `Wastage & Damage (${wastageList.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id as typeof tab)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-medium border transition-colors ${
-              tab === t.id ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {isLoading ? (
-        <div className="p-10 text-center text-muted-foreground">Loading inventory...</div>
-      ) : tab === "stores" ? (
-        <div className="grid lg:grid-cols-[420px_1fr] gap-5">
-          <Panel title="Stock Out — Issue from Main Store to Center">
-            <div className="p-5 space-y-3 text-xs">
-              <div>
-                <label className="block font-medium mb-1">Raw Material *</label>
-                <select
-                  value={stockOutForm.inventoryItemId}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, inventoryItemId: e.target.value })}
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                >
-                  <option value="">Select raw material...</option>
-                  {items
-                  .filter((it) => selectedCat === "all" || it.category === selectedCat)
-                  .map((it) => (
-                    <option key={it.id} value={it.id}>{it.name} ({it.currentStock} {it.unit} in Main Store)</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Destination Kitchen / Center *</label>
-                <select
-                  value={stockOutForm.toStoreName}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, toStoreName: e.target.value })}
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                >
-                  {((data as unknown as { stores?: Array<{ id: number; name: string; storeType: string }> })?.stores ?? [
-                    { id: 2, name: "BarbiQ", storeType: "kitchen_center" },
-                    { id: 3, name: "Fast Food", storeType: "kitchen_center" },
-                    { id: 4, name: "Chinese", storeType: "kitchen_center" },
-                    { id: 5, name: "Pakistani", storeType: "kitchen_center" },
-                    { id: 6, name: "Tandoor", storeType: "kitchen_center" },
-                    { id: 7, name: "Bar", storeType: "kitchen_center" },
-                    { id: 8, name: "Pakwan Center", storeType: "kitchen_center" },
-                    { id: 9, name: "Continental", storeType: "kitchen_center" },
-                  ])
-                    .filter((s) => s.storeType !== "main")
-                    .map((s) => (
-                      <option key={s.id} value={s.name}>{s.name}</option>
-                    ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-medium mb-1">Quantity *</label>
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={stockOutForm.quantity}
-                    onChange={(e) => setStockOutForm({ ...stockOutForm, quantity: e.target.value })}
-                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium mb-1">Issued By</label>
-                  <input
-                    value={stockOutForm.actor}
-                    onChange={(e) => setStockOutForm({ ...stockOutForm, actor: e.target.value })}
-                    className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Reason / Note</label>
-                <input
-                  value={stockOutForm.reason}
-                  onChange={(e) => setStockOutForm({ ...stockOutForm, reason: e.target.value })}
-                  placeholder="e.g. Evening dinner prep"
-                  className="w-full h-9 rounded-lg border bg-background px-3 text-sm"
-                />
-              </div>
-              <button
-                disabled={!stockOutForm.inventoryItemId || Number(stockOutForm.quantity) <= 0}
-                onClick={async () => {
-                  try {
-                    await opsApi.stockOutToCenter({
-                      inventoryItemId: Number(stockOutForm.inventoryItemId),
-                      fromStoreName: "Main Store",
-                      toStoreName: stockOutForm.toStoreName,
-                      quantity: Number(stockOutForm.quantity),
-                      reason: stockOutForm.reason || `Issued to ${stockOutForm.toStoreName}`,
-                      actor: stockOutForm.actor,
-                    });
-                    qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-                    setStockOutForm({ ...stockOutForm, quantity: "1", reason: "" });
-                    toast({ title: `Issued to ${stockOutForm.toStoreName}` });
-                  } catch (e) {
-                    toast({ title: "Stock out failed", description: (e as Error).message, variant: "destructive" });
-                  }
-                }}
-                className="w-full rounded-lg bg-primary text-primary-foreground py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <Send className="h-3.5 w-3.5" /> Issue Stock to {stockOutForm.toStoreName}
-              </button>
-            </div>
-          </Panel>
-          <Panel title="Store & Kitchen Center Balances (Main Store + 8 Centers)">
-            <div className="divide-y">
-              {((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  <Warehouse className="h-8 w-8 mx-auto mb-2 text-muted-foreground/60" />
-                  No stock issued to centers yet. Use the form on the left to issue raw materials to BarbiQ, Fast Food, Chinese, Pakistani, Tandoor, Bar, Pakwan Center, or Continental.
-                </div>
-              ) : (
-                ((data as unknown as { storeBalances?: Array<{ id: number; storeName: string; inventoryItemName: string; quantity: number; unit: string }> })?.storeBalances ?? []).map((b) => (
-                  <div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="rounded bg-primary/10 text-primary px-2 py-0.5 font-semibold mr-2">{b.storeName}</span>
-                      <span className="font-medium">{b.inventoryItemName}</span>
-                    </div>
-                    <span className="font-mono font-bold">{b.quantity} {b.unit}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </Panel>
-        </div>
-      ) : tab === "stock" ? (
-        <Panel
-          title="All Raw Materials & Ledger"
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={selectedCat}
-                onChange={(e) => setSelectedCat(e.target.value)}
-                className="h-8 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value="all">All Categories</option>
-                {Array.from(new Set([...CATEGORIES, ...items.map((i) => i.category)])).map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <input
-                value={newRawCat}
-                onChange={(e) => setNewRawCat(e.target.value)}
-                placeholder="New category..."
-                className="h-8 w-32 rounded-md border bg-background px-2 text-xs"
-              />
-              <button
-                onClick={async () => {
-                  if (!newRawCat.trim()) return;
-                  await opsApi.createRawCategory({ name: newRawCat.trim() });
-                  setNewRawCat("");
-                  qc.invalidateQueries({ queryKey: ["erp", "inventory"] });
-                  toast({ title: "Category added" });
-                }}
-                className="h-8 rounded-md border px-2.5 text-xs font-medium hover:bg-muted"
-              >
-                + Cat
-              </button>
-            </div>
-          }
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-muted/50 text-muted-foreground border-b">
-                <tr>
-                  <th className="px-4 py-3">Ingredient</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Current Stock</th>
-                  <th className="px-4 py-3">Unit Cost</th>
-                  <th className="px-4 py-3">Stock Value</th>
-                  <th className="px-4 py-3">Expiry</th>
-                  <th className="px-4 py-3">Supplier</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {items
-                  .filter((it) => selectedCat === "all" || it.category === selectedCat)
-                  .map((it) => (
-                  <tr key={it.id} className="hover:bg-muted/30">
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-foreground">{it.name}</p>
-                      <p className="text-[11px] font-mono text-muted-foreground">{it.sku}</p>
-                    </td>
-                    <td className="px-4 py-3">{it.category}</td>
-                    <td className="px-4 py-3 font-mono">
-                      <span className={it.isLowStock ? "text-amber-700 font-semibold" : "font-medium"}>
-                        {it.currentStock} {it.unit}
-                      </span>
-                      <span className="block text-[10px] text-muted-foreground">Min: {it.minStock} {it.unit}</span>
-                    </td>
-                    <td className="px-4 py-3 font-mono">{rs(it.unitCost)}</td>
-                    <td className="px-4 py-3 font-mono font-medium">{rs(it.stockValue)}</td>
-                    <td className="px-4 py-3">
-                      {it.expiryDate ? (
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-mono ${
-                            it.expiryStatus === "expired"
-                              ? "bg-rose-100 text-rose-800"
-                              : it.expiryStatus === "expiring_soon"
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-emerald-50 text-emerald-800"
-                          }`}
-                        >
-                          {it.expiryDate}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{it.supplierName ?? "—"}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex gap-1.5">
-                        <button
-                          onClick={() => {
-                            setMoveForm({ movementType: "manual_adjustment", quantity: "5", reason: "", reference: "", expiryDate: it.expiryDate ?? "" });
-                            setMoveModal({ itemId: it.id, itemName: it.name, unit: it.unit, defaultType: "manual_adjustment" });
-                          }}
-                          className="rounded-md border px-2.5 py-1 text-[11px] font-medium hover:border-primary hover:text-primary inline-flex items-center gap-1"
-                        >
-                          <ArrowDownUp className="h-3 w-3" /> Adjust
-                        </button>
-                        <button
-                          onClick={() => {
-                            setMoveForm({ movementType: "wastage", quantity: "1", reason: "Spoiled / damaged", reference: "", expiryDate: "" });
-                            setMoveModal({ itemId: it.id, itemName: it.name, unit: it.unit, defaultType: "wastage" });
-                          }}
-                          className="rounded-md border border-rose-200 text-rose-700 px-2 py-1 text-[11px] font-medium hover:bg-rose-50"
-                        >
-                          Wastage
-                        </button>
-                        <button
-                          onClick={() => {
-                            setEditingId(it.id);
-                            setForm({
-                              sku: it.sku,
-                              name: it.name,
-                              category: it.category,
-                              unit: it.unit,
-                              currentStock: String(it.currentStock),
-                              minStock: String(it.minStock),
-                              reorderQty: String(it.reorderQty),
-                              unitCost: String(it.unitCost),
-                              supplierId: it.supplierId ? String(it.supplierId) : "",
-                              expiryDate: it.expiryDate ?? "",
-                            });
-                            setShowAdd(true);
-                          }}
-                          className="rounded-md border px-2 py-1 text-[11px] hover:border-primary"
-                          title="Edit ingredient"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => confirm(`Delete ${it.name}?`) && deleteItem.mutate(it.id)}
-                          className="rounded-md border border-rose-200 text-rose-700 px-2 py-1 text-[11px] hover:bg-rose-50"
-                          title="Delete ingredient"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      ) : (
-        <Panel title={tab === "wastage" ? "Wastage & Damaged Stock Records" : "All Stock Movements (In / Out / Auto-Deducted Sales)"}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-muted/50 text-muted-foreground border-b">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Ingredient</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Quantity</th>
-                  <th className="px-4 py-3">Cost Impact</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">Reason / Actor</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {(tab === "wastage" ? wastageList : movements).map((m) => (
-                  <tr key={m.id} className="hover:bg-muted/30">
-                    <td className="px-4 py-3 font-mono text-muted-foreground">{m.createdAt.slice(0, 10)}</td>
-                    <td className="px-4 py-3 font-medium">{m.inventoryItemName}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          m.movementType === "purchase_receipt"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : m.movementType === "sale_consumption"
-                              ? "bg-blue-100 text-blue-800"
-                              : m.movementType === "wastage" || m.movementType === "damage"
-                                ? "bg-rose-100 text-rose-800"
-                                : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {m.movementType.replace(/_/g, " ")}
-                      </span>
-                    </td>
-                    <td className={`px-4 py-3 font-mono font-semibold ${m.quantity >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {m.quantity > 0 ? `+${m.quantity}` : m.quantity} {m.unit}
-                    </td>
-                    <td className="px-4 py-3 font-mono">{rs(m.totalCost)}</td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">{m.reference ?? "—"}</td>
-                    <td className="px-4 py-3">
-                      <p>{m.reason ?? "—"}</p>
-                      <p className="text-[10px] text-muted-foreground">{m.actor}</p>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      )}
-
-      {/* Add Ingredient Modal */}
-      {showAdd && (
-        <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
-          <div className="bg-card rounded-2xl border max-w-lg w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-2xl">Add Inventory Ingredient</h3>
-              <button onClick={() => setShowAdd(false)}><X className="h-5 w-5" /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="col-span-2">
-                <label className="block mb-1 font-medium">Ingredient Name *</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" placeholder="e.g. Fresh Tomatoes" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">SKU / Code</label>
-                <input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" placeholder="ING-TOM-09" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Category</label>
-                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Unit</label>
-                <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Unit Cost (Rs.)</label>
-                <input type="number" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">{editingId ? "Counted stock (a change is recorded)" : "Opening stock"}</label>
-                <input type="number" step="0.1" value={form.currentStock} onChange={(e) => setForm({ ...form, currentStock: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Min Stock Alert Level</label>
-                <input type="number" step="0.1" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Expiry Date</label>
-                <input type="date" value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Preferred Supplier</label>
-                <select value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  <option value="">None</option>
-                  {purchasing?.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setShowAdd(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button
-                disabled={!form.name.trim() || addItem.isPending}
-                onClick={() => addItem.mutate()}
-                className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50"
-              >
-                {addItem.isPending ? "Saving..." : "Save Ingredient"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Stock Adjustment / Wastage Modal */}
-      {moveModal && (
-        <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
-          <div className="bg-card rounded-2xl border max-w-md w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-2xl">Stock Movement — {moveModal.itemName}</h3>
-              <button onClick={() => setMoveModal(null)}><X className="h-5 w-5" /></button>
-            </div>
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block mb-1 font-medium">Movement Type</label>
-                <select
-                  value={moveForm.movementType}
-                  onChange={(e) => setMoveForm({ ...moveForm, movementType: e.target.value })}
-                  className="w-full rounded-lg border px-3 py-2 bg-background"
-                >
-                  <option value="purchase_receipt">Stock In (Purchase / Restock)</option>
-                  <option value="manual_adjustment">Manual Adjustment (+ or -)</option>
-                  <option value="wastage">Wastage (Expired / Spoiled / Over-prepared)</option>
-                  <option value="damage">Damaged Stock</option>
-                </select>
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Quantity ({moveModal.unit})</label>
-                <input type="number" step="0.1" value={moveForm.quantity} onChange={(e) => setMoveForm({ ...moveForm, quantity: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">Reason / Notes *</label>
-                <input value={moveForm.reason} onChange={(e) => setMoveForm({ ...moveForm, reason: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" placeholder="e.g. Evening prep audit or expired batch" />
-              </div>
-              {moveForm.movementType === "purchase_receipt" && (
-                <div>
-                  <label className="block mb-1 font-medium">Updated Expiry Date (Optional)</label>
-                  <input type="date" value={moveForm.expiryDate} onChange={(e) => setMoveForm({ ...moveForm, expiryDate: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-                </div>
-              )}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setMoveModal(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button
-                disabled={!moveForm.reason.trim() || recordMove.isPending}
-                onClick={() => recordMove.mutate()}
-                className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50"
-              >
-                {recordMove.isPending ? "Recording..." : "Record Movement"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {data && branchId && box?.box === "give" && <GiveBox data={data} to={box.to} first={box.first} lines={box.lines} onClose={close} />}
+      {data && box?.box === "count" && <CountBox data={data} store={box.store} only={box.only} onClose={close} />}
+      {data && box?.box === "move" && <MoveBox data={data} store={box.store} item={box.item} kind={box.kind} onClose={close} />}
+      {data && branchId && box?.box === "item" && <ItemBox data={data} branchId={branchId} item={box.item} suppliers={buying?.suppliers ?? []} onClose={close} />}
+      {branchId && box?.box === "part" && <PartBox kind={box.kind} part={box.part} branchId={branchId} storeType={box.storeType} onClose={close} />}
+      {data && box?.box === "look" && <LookBox data={data} item={box.item} canChange={canChange} open={setBox} onClose={close} onLedger={() => { setLedgerItem(box.item.id); setTab("ledger"); close(); }} />}
     </AdminLayout>
+  );
+}
+
+function Screen(p: Common & { tab: Tab; place: StoreRecord; setPlaceId: (id: number) => void; ledgerItem: number | null; setLedgerItem: (id: number | null) => void }) {
+  const { data, tab, place } = p;
+  if (tab === "buy") return <ToBuy {...p} />;
+  if (tab === "ledger") return <Ledger {...p} item={p.ledgerItem} setItem={p.setLedgerItem} />;
+  if (tab === "setup") return <Setup {...p} />;
+  const short = (s: StoreRecord) => s.storeType === "main"
+    ? data.items.filter((i) => i.isLowStock).length
+    : data.storeBalances.filter((b) => b.storeId === s.id && b.keepQuantity > b.quantity).length;
+  return (
+    <>
+      <div className="mb-5 grid grid-cols-4 gap-2 sm:grid-cols-5 xl:grid-cols-9">
+        {data.stores.map((s) => {
+          const n = data.items.filter((i) => amountAt(data, s, i) > 0).length, low = short(s);
+          return (
+            <button key={s.id} onClick={() => { p.setPlaceId(s.id); if (innerWidth < 640) setTimeout(() => document.getElementById("stock-place")?.scrollIntoView({ behavior: "smooth" }), 50); }} data-testid={`place-${s.code}`} aria-pressed={s.id === place.id} className={cn("relative flex flex-col items-center gap-1 rounded-2xl border p-2.5 text-center", s.id === place.id ? "border-primary bg-primary/10 ring-1 ring-primary" : "bg-card hover:border-primary")}>
+              {low > 0 && <span className="absolute right-1.5 top-1.5 rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-amber-950" title={`${low} running low`}>{low} low</span>}
+              <Pic of={s} className="h-11 w-11 text-2xl sm:h-14 sm:w-14 sm:text-3xl" /><span className="text-xs font-semibold leading-tight sm:text-sm">{s.name}</span><span className="text-[11px] text-muted-foreground">{n ? `${n} ${n === 1 ? "item" : "items"}` : "Empty"}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div id="stock-place" className="scroll-mt-20" />
+      {isCenter(place) ? <Center key={place.id} {...p} store={place} /> : <Store key={place.id} {...p} store={place} />}
+    </>
+  );
+}
+
+/* ── The store: everything, by category ───────────────────────────────────── */
+function Store({ data, store, canChange, open }: Common & { store: StoreRecord }) {
+  const [cat, setCat] = useState("");
+  const main = store.storeType === "main";
+  const items = main ? data.items : data.items.filter((i) => data.storeBalances.some((b) => b.storeId === store.id && b.inventoryItemId === i.id));
+  const value = items.reduce((n, i) => n + amountAt(data, store, i) * i.unitCost, 0);
+  return (
+    <section>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="mr-auto"><h2 className="text-lg font-semibold">{store.name}</h2><p className="text-sm text-muted-foreground">{items.length} items, worth {rs(value)}</p></div>
+        {canChange && <><Btn onClick={() => open({ box: "count", store })} data-testid="count-open"><ClipboardCheck className="h-4 w-4" /> Count stock</Btn>{main && <Btn onClick={() => open({ box: "item" })} data-testid="item-add"><Plus className="h-4 w-4" /> Add raw material</Btn>}</>}
+      </div>
+      {!!items.length && <CategoryTiles data={data} items={items} value={cat} onChange={setCat} />}
+      <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {items.filter((i) => !cat || i.category === cat).map((i) => {
+          const has = amountAt(data, store, i);
+          const places = data.storeBalances.filter((b) => b.inventoryItemId === i.id && b.storeId !== store.id && b.quantity > 0);
+          return (
+            <button key={i.id} data-testid={`item-${i.id}`} onClick={() => open({ box: "look", item: i })} className="rounded-2xl border bg-card p-3 text-left hover:border-primary">
+              <div className="flex items-center gap-3">
+                <Pic of={i} hint={i.category} className="h-14 w-14 text-3xl" />
+                <div className="min-w-0 flex-1"><p className="text-sm font-semibold leading-tight">{i.name}</p><p className="text-xs text-muted-foreground">{i.category}</p></div>
+                <p className={cn("shrink-0 text-right text-xl font-bold", has === 0 ? "text-rose-700" : main && i.isLowStock && "text-amber-700")}>{num(has)}<span className="block text-xs font-medium text-muted-foreground">{i.unit}</span></p>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5 text-xs empty:hidden">
+                {has === 0 ? <Tag tone="bad">None left</Tag> : main && i.isLowStock && <Tag tone="warn">Running low</Tag>}
+                {has > 0 && i.expiryStatus !== "ok" && <Tag tone="bad">{i.expiryStatus === "expired" ? "Past its date" : `Use by ${new Date(`${i.expiryDate}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`}</Tag>}
+                {places.map((b) => { const s = data.stores.find((x) => x.id === b.storeId); return s && <span key={b.id} title={s.name} className="rounded-full bg-muted px-2 py-0.5"><span aria-hidden>{s.icon}</span> {s.name} {num(b.quantity)}</span>; })}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      {!items.length && <Empty icon="📦">{main ? "No raw materials yet. Press Add raw material." : "This store is empty. Choose it when goods arrive, or give stock to it."}</Empty>}
+    </section>
+  );
+}
+const Tag = ({ tone, children }: { tone: "bad" | "warn" | "good"; children: React.ReactNode }) => <span className={cn("rounded-full px-2 py-0.5 font-semibold", tone === "bad" ? "bg-rose-100 text-rose-800" : tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-800")}>{children}</span>;
+
+/* ── One center: what it got, used, wasted, has and needs ─────────────────── */
+const daysAgo = (n: number) => { const d = new Date(`${todayLocal()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+function Center({ data, store, branchId, canChange, open }: Common & { store: StoreRecord }) {
+  const [days, setDays] = useState(0);
+  const { data: usage } = useQuery({ queryKey: ["erp", "usage", branchId, days], queryFn: () => erpApi.getUsage(branchId, daysAgo(days), todayLocal()) });
+  const used = (usage?.rows ?? []).filter((r) => r.storeId === store.id);
+  const rows = data.items.flatMap((item) => {
+    const bal = data.storeBalances.find((b) => b.storeId === store.id && b.inventoryItemId === item.id);
+    const u = used.find((r) => r.inventoryItemId === item.id);
+    if (!u && !(bal && (bal.quantity > 0 || bal.keepQuantity > 0))) return [];
+    const plan = data.toBuy.find((p) => p.inventoryItemId === item.id);
+    const c = plan?.centers.find((x) => x.storeId === store.id);
+    return [{ item, has: bal?.quantity ?? 0, keep: bal?.keepQuantity ?? 0, u, short: c?.short ?? 0, buy: c?.buy ?? 0, give: plan && c ? giveShare(plan, c.short) : 0 }];
+  });
+  const sum = (f: (r: UsageRow) => number) => used.reduce((n, r) => n + f(r), 0);
+  const fill = rows.filter((r) => r.give > 0).map((r) => ({ id: r.item.id, quantity: r.give }));
+  return (
+    <section>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Pic of={store} className="h-12 w-12 text-3xl" />
+        <h2 className="mr-auto text-lg font-semibold">{store.name}</h2>
+        <div className="flex overflow-hidden rounded-xl border bg-card">{[[0, "Today"], [6, "7 days"], [29, "30 days"]].map(([d, l]) => <button key={d} onClick={() => setDays(Number(d))} aria-pressed={days === d} className={cn("min-h-11 px-4 text-sm font-semibold", days === d && "bg-foreground text-background")}>{l}</button>)}</div>
+      </div>
+      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+        {[["Stock here now", rs(rows.reduce((n, r) => n + r.has * r.item.unitCost, 0)), ""], ["Used", rs(sum((r) => r.usedCost)), "text-primary"], ["Wasted", rs(sum((r) => r.wastedCost)), "text-rose-700"]].map(([l, v, c]) => <div key={l} className="rounded-xl border bg-card p-3"><p className="text-xs text-muted-foreground">{l}</p><p className={cn("text-lg font-bold", c)}>{v}</p></div>)}
+      </div>
+      {canChange && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <Btn tone="main" onClick={() => open({ box: "give", to: store })} data-testid="center-give"><Send className="h-4 w-4" /> Give stock to {store.name}</Btn>
+          <Btn onClick={() => open({ box: "count", store })} data-testid="center-count"><ClipboardCheck className="h-4 w-4" /> Count what is left</Btn>
+          {!!fill.length && <Btn tone="good" onClick={() => open({ box: "give", to: store, lines: fill })} data-testid="center-fill">Fill up ({fill.length})</Btn>}
+        </div>
+      )}
+      <div className="space-y-2">
+        {rows.map(({ item, has, keep, u, short, buy }) => (
+          <div key={item.id} data-testid={`row-${item.id}`} className="rounded-2xl border bg-card p-3 lg:flex lg:items-center lg:gap-4">
+            <div className="flex items-center gap-3 lg:w-64"><Pic of={item} hint={item.category} /><div className="min-w-0"><p className="text-sm font-semibold leading-tight">{item.name}</p><p className="text-xs text-muted-foreground">in {item.unit}</p></div></div>
+            <div className="mt-3 grid flex-1 grid-cols-3 gap-2 text-center sm:grid-cols-6 lg:mt-0">
+              <Stat l="Got" v={u?.got} /><Stat l="Used" v={u?.used} c="text-primary" /><Stat l="Wasted" v={u?.wasted} c="text-rose-700" />
+              <Stat l="Left now" v={has} always c={short > 0 ? "text-amber-700" : "text-emerald-700"} />
+              <div><p className="text-[11px] text-muted-foreground">Always keep</p>{canChange ? <KeepInput store={store} item={item} keep={keep} /> : <p className="text-base font-bold">{keep ? num(keep) : "–"}</p>}</div>
+              <Stat l="To buy" v={buy} c="text-amber-800" />
+            </div>
+            {canChange && <div className="mt-2 flex gap-2 lg:mt-0">
+              <Btn className="flex-1 px-3" disabled={!has} aria-label={`${item.name} wasted`} onClick={() => open({ box: "move", store, item, kind: "wastage" })}><Trash2 className="h-4 w-4" /> Wasted</Btn>
+              <Btn className="flex-1 px-3" disabled={!has} aria-label={`Send ${item.name} back`} onClick={() => open({ box: "move", store, item, kind: "stock_return" })}><Undo2 className="h-4 w-4" /> Back</Btn>
+            </div>}
+          </div>
+        ))}
+        {!rows.length && <Empty icon={store.icon ?? "📦"}>{store.name} has no stock yet. Press Give stock to {store.name}.</Empty>}
+      </div>
+      {!!rows.length && <p className="mt-3 text-xs text-muted-foreground">Type in “Always keep” how much {store.name} should have each day. The system then shows what to give and what to buy.</p>}
+    </section>
+  );
+}
+const Stat = ({ l, v, c, always }: { l: string; v?: number; c?: string; always?: boolean }) => <div><p className="text-[11px] text-muted-foreground">{l}</p><p className={cn("text-base font-bold", v ? c : always ? "text-rose-700" : "font-normal text-muted-foreground")}>{v || always ? num(v ?? 0) : "–"}</p></div>;
+
+/* ── One item: where it is ────────────────────────────────────────────────── */
+function LookBox({ data, item: old, canChange, open, onClose, onLedger }: { data: InventoryResponse; item: InventoryItemRecord; canChange: boolean; open: (o: Open) => void; onClose: () => void; onLedger: () => void }) {
+  const item = data.items.find((i) => i.id === old.id) ?? old;
+  const main = data.stores.find((s) => s.storeType === "main")!;
+  const places = data.stores.map((s) => ({ s, n: amountAt(data, s, item) })).filter((p) => p.n > 0 || p.s.storeType === "main");
+  return (
+    <Box onClose={onClose} title={item.name} note={`${item.category}. ${rs(item.unitCost)} for 1 ${item.unit}.${item.supplierName ? ` From ${item.supplierName}.` : ""}`}>
+      <div className="mb-4 flex items-center gap-4"><Pic of={item} hint={item.category} className="h-20 w-20 text-5xl" /><div><p className="text-xs text-muted-foreground">Altogether</p><p className="text-3xl font-bold">{qty(places.reduce((n, p) => n + p.n, 0), item.unit)}</p></div></div>
+      <div className="divide-y rounded-xl border">{places.map(({ s, n }) => <div key={s.id} className="flex items-center gap-3 p-2.5"><Pic of={s} className="h-9 w-9 text-xl" /><span className="flex-1 text-sm font-medium">{s.name}</span><span className="font-bold">{qty(n, item.unit)}</span></div>)}</div>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        {canChange && <>
+          <Btn tone="main" className="col-span-2" disabled={!item.currentStock} onClick={() => open({ box: "give", first: item })} data-testid="look-give"><Send className="h-4 w-4" /> Give to a center</Btn>
+          <Btn onClick={() => open({ box: "count", store: main, only: item })}><ClipboardCheck className="h-4 w-4" /> Count</Btn>
+          <Btn disabled={!item.currentStock} onClick={() => open({ box: "move", store: main, item, kind: "wastage" })}><Trash2 className="h-4 w-4" /> Wasted</Btn>
+          <Btn onClick={() => open({ box: "item", item })}><Pencil className="h-4 w-4" /> Change</Btn>
+        </>}
+        <Btn onClick={onLedger} data-testid="look-ledger">📒 Ledger</Btn>
+      </div>
+    </Box>
+  );
+}
+
+/* ── What to buy ──────────────────────────────────────────────────────────── */
+function ToBuy({ data, canChange, open }: Common) {
+  const { can } = useStaff();
+  const [, go] = useLocation();
+  const [by, setBy] = useState<"center" | "item">("center");
+  const plans = data.toBuy.flatMap((p) => { const item = data.items.find((i) => i.id === p.inventoryItemId); return item ? [{ ...p, item }] : []; });
+  const buy = plans.filter((p) => p.buy > 0);
+  const main = data.stores.find((s) => s.storeType === "main");
+  const centers = data.stores.filter(isCenter).map((s) => ({ s, lines: plans.flatMap((p) => { const c = p.centers.find((x) => x.storeId === s.id); return c ? [{ p, c }] : []; }) })).filter((c) => c.lines.length);
+  const forStore = plans.filter((p) => p.forStore > 0);
+  if (!plans.length) return <Empty icon="✅">Nothing to buy. The store and the centers have enough.<br />To see a list for a center, open it and fill in “Always keep”.</Empty>;
+  return (
+    <section>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <p className="mr-auto text-sm">{buy.length ? <><b>{buy.length} {buy.length === 1 ? "item" : "items"}</b> to buy, about <b>{rs(buy.reduce((n, p) => n + p.buy * p.item.unitCost, 0))}</b></> : "The store has enough to fill the centers."}</p>
+        <div className="flex overflow-hidden rounded-xl border bg-card">{([["center", "For each center"], ["item", "Full list"]] as const).map(([id, l]) => <button key={id} data-testid={`by-${id}`} onClick={() => setBy(id)} aria-pressed={by === id} className={cn("min-h-11 px-4 text-sm font-semibold", by === id && "bg-foreground text-background")}>{l}</button>)}</div>
+        {can("purchasing.manage") && !!buy.length && <Btn tone="main" onClick={() => go("/admin/purchasing")}>Buy these <ArrowRight className="h-4 w-4" /></Btn>}
+      </div>
+      {by === "item" ? (
+        <div className="space-y-2">{buy.map((p) => (
+          <div key={p.item.id} data-testid={`buy-${p.item.id}`} className="flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-3">
+            <Pic of={p.item} hint={p.item.category} />
+            <div className="min-w-40 flex-1"><p className="text-sm font-semibold">{p.item.name}</p>
+              <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
+                {p.centers.filter((c) => c.buy > 0).map((c) => { const s = data.stores.find((x) => x.id === c.storeId); return <span key={c.storeId} className="rounded-full bg-muted px-2 py-0.5">{s?.icon} {s?.name} {num(c.buy)}</span>; })}
+                {p.forStore > 0 && <span className="rounded-full bg-muted px-2 py-0.5">🏬 {main?.name} {num(p.forStore)}</span>}
+                {p.onOrder > 0 && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-900">🚚 {num(p.onOrder)} already ordered</span>}
+              </div></div>
+            <p className="text-right"><span className="text-xl font-bold">{qty(p.buy, p.item.unit)}</span><span className="block text-xs text-muted-foreground">about {rs(p.buy * p.item.unitCost)}</span></p>
+          </div>
+        ))}{!buy.length && <Empty icon="✅">Nothing to buy now.</Empty>}</div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {centers.map(({ s, lines }) => {
+            const give = lines.map(({ p, c }) => ({ id: p.item.id, quantity: giveShare(p, c.short) })).filter((l) => l.quantity > 0);
+            return (
+              <Panel key={s.id} title={`${s.icon ?? ""} ${s.name}`} action={canChange && !!give.length && <button onClick={() => open({ box: "give", to: s, lines: give })} className="min-h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white">Give what the store has</button>}>
+                <div className="divide-y" data-testid={`need-${s.code}`}>{lines.map(({ p, c }) => (
+                  <div key={p.item.id} className="flex items-center gap-3 p-3"><Pic of={p.item} hint={p.item.category} className="h-10 w-10 text-xl" />
+                    <div className="min-w-0 flex-1"><p className="text-sm font-medium leading-tight">{p.item.name}</p><p className="text-xs text-muted-foreground">Has {num(c.have)}, should have {num(c.keep)}</p></div>
+                    <div className="text-right">{c.buy > 0 ? <p className="font-bold text-amber-800">Buy {qty(c.buy, p.item.unit)}</p> : <p className="text-sm font-semibold text-emerald-700">{p.canGiveNow >= p.need ? "The store has it" : "On the way"}</p>}</div>
+                  </div>
+                ))}</div>
+              </Panel>
+            );
+          })}
+          {!!forStore.length && <Panel title={`${main?.icon ?? "🏬"} ${main?.name ?? "Store"} (running low)`}><div className="divide-y">{forStore.map((p) => (
+            <div key={p.item.id} className="flex items-center gap-3 p-3"><Pic of={p.item} hint={p.item.category} className="h-10 w-10 text-xl" /><div className="min-w-0 flex-1"><p className="text-sm font-medium leading-tight">{p.item.name}</p><p className="text-xs text-muted-foreground">Has {num(p.item.currentStock)}, warning at {num(p.item.minStock)}</p></div><p className="font-bold text-amber-800">Buy {qty(p.forStore, p.item.unit)}</p></div>
+          ))}</div></Panel>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ── Ledger ───────────────────────────────────────────────────────────────── */
+function say(m: LedgerRow, center?: string): { icon: string; text: string } {
+  switch (m.movementType) {
+    case "purchase_receipt": return { icon: "🚚", text: m.reason ?? "Bought" };
+    case "stock_out": return { icon: "📤", text: `Given to ${m.toStoreName ?? "a center"}` };
+    case "stock_in": return { icon: "📥", text: `Got from ${m.fromStoreName ?? "the store"}` };
+    case "stock_return": return m.quantity < 0 ? { icon: "↩️", text: `Sent back to ${m.toStoreName ?? "the store"}` } : { icon: "↩️", text: `Came back from ${m.fromStoreName ?? "a center"}` };
+    case "sale_consumption": return { icon: "🍽️", text: `Cooked${center ? ` in ${center}` : ""}: ${(m.reason ?? "").replace(/^Auto-deducted for /, "")}` };
+    case "sale_return": return { icon: "↩️", text: "Order cancelled before cooking" };
+    case "center_use": return { icon: "🍳", text: `Used. ${m.reason ?? ""}` };
+    case "wastage": case "damage": return { icon: "🗑️", text: `Wasted: ${m.reason ?? ""}` };
+    default: return { icon: "📋", text: m.reason ?? "Corrected" };
+  }
+}
+function Ledger({ data, branchId, item, setItem }: Common & { item: number | null; setItem: (id: number | null) => void }) {
+  const [place, setPlace] = useState("");
+  const { data: rows, isLoading, error } = useQuery({ queryKey: ["erp", "ledger", branchId, item, place], queryFn: () => erpApi.getLedger(branchId, item, place) });
+  const name = (id: number | null) => (id === null ? data.stores.find((s) => s.storeType === "main") : data.stores.find((s) => s.id === id));
+  return (
+    <section>
+      <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:max-w-2xl">
+        <select className={input} value={place} onChange={(e) => setPlace(e.target.value)} aria-label="Place" data-testid="ledger-place"><option value="">Store and all centers</option>{data.stores.map((s) => <option key={s.id} value={s.storeType === "main" ? "main" : s.id}>{s.name}</option>)}</select>
+        <select className={input} value={item ?? ""} onChange={(e) => setItem(Number(e.target.value) || null)} aria-label="Raw material" data-testid="ledger-item"><option value="">Every raw material</option>{data.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>
+      </div>
+      {isLoading ? <p className="p-8 text-center text-muted-foreground">Loading…</p> : error ? <Empty icon="⚠️">{(error as Error).message}</Empty> : !rows?.length ? <Empty icon="📒">Nothing recorded yet.</Empty> : (
+        <div className="divide-y rounded-2xl border bg-card" data-testid="ledger">
+          <div className="hidden px-4 py-2 text-xs font-semibold text-muted-foreground sm:flex"><span className="flex-1">What happened</span><span className="w-28 text-right">In or out</span><span className="w-28 text-right">Left after</span></div>
+          {rows.map((m) => {
+            const it = data.items.find((i) => i.id === m.inventoryItemId), at = name(m.storeId), what = say(m, m.centerId ? name(m.centerId)?.name : undefined);
+            return (
+              <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3" data-testid="ledger-row">
+                <Pic of={it ?? { name: "?" }} hint={it?.category} className="h-10 w-10 text-xl" />
+                <div className="min-w-40 flex-1"><p className="text-sm font-medium leading-tight">{it?.name ?? "Removed item"} <span className="font-normal text-muted-foreground">at {at?.name ?? "a closed place"}</span></p><p className="text-sm">{what.icon} {what.text}</p>
+                  <p className="text-xs text-muted-foreground">{new Date(m.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Karachi" })}{m.actor && m.actor !== "Auto-Recipe Engine" ? `, ${m.actor}` : ""}{m.reference && /^(PO|MG)-/.test(m.reference) ? `, ${m.reference}` : ""}</p></div>
+                <p className={cn("w-24 text-right font-bold sm:w-28", m.quantity > 0 ? "text-emerald-700" : m.quantity < 0 ? "text-rose-700" : "text-muted-foreground")}>{m.quantity > 0 ? "+" : ""}{num(m.quantity)} {m.unit}</p>
+                <p className="w-24 text-right text-sm font-semibold sm:w-28">{num(m.balance)} {m.unit}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {rows && rows.length >= 200 && <p className="mt-2 text-xs text-muted-foreground">Showing the newest 200. Choose an item or a place to see older ones.</p>}
+    </section>
+  );
+}
+
+/* ── Set up ───────────────────────────────────────────────────────────────── */
+function Setup({ data, open }: Common) {
+  const { save } = useSave();
+  const centers = data.stores.filter(isCenter);
+  const tile = "flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-center text-sm font-medium leading-tight hover:border-primary";
+  const add = (label: string, o: Open, id: string) => <button className={cn(tile, "border-dashed text-primary")} data-testid={id} onClick={() => open(o)}><span className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10"><Plus className="h-6 w-6" /></span>{label}</button>;
+  const grid = "grid grid-cols-3 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-6";
+  return (
+    <div className="space-y-5">
+      <Panel title="Raw material categories"><div className={grid}>{data.rawCategories.map((c) => <button key={c.id} className={tile} onClick={() => open({ box: "part", kind: "categories", part: c })}><Pic of={c} />{c.name}</button>)}{add("Add category", { box: "part", kind: "categories" }, "add-category")}</div></Panel>
+      <Panel title="Stores and centers"><div className={grid}>{data.stores.map((s) => <button key={s.id} className={tile} onClick={() => open({ box: "part", kind: "stores", part: s })}><Pic of={s} />{s.name}</button>)}{add("Add store", { box: "part", kind: "stores", storeType: "store" }, "add-store")}{add("Add center", { box: "part", kind: "stores", storeType: "kitchen_center" }, "add-center")}</div></Panel>
+      <Panel title="Which center cooks each part of the menu">
+        <p className="px-4 pt-3 text-sm text-muted-foreground">When a dish with a recipe is sold, its ingredients come out of this center's stock.</p>
+        <div className="grid gap-2 p-4 sm:grid-cols-2">{data.menuCategories.map((m) => (
+          <label key={m.id} className="flex items-center gap-3 rounded-xl border p-2.5 text-sm"><span className="flex-1 font-medium">{m.name}</span>
+            <select value={m.centerCode ?? ""} data-testid={`dish-center-${m.id}`} onChange={(e) => save("Saved", () => erpApi.setDishCenter(m.id, e.target.value || null))} className="h-10 w-40 rounded-lg border bg-background px-2"><option value="">Main store</option>{centers.map((c) => <option key={c.id} value={c.code ?? ""}>{c.icon} {c.name}</option>)}</select></label>
+        ))}</div>
+      </Panel>
+    </div>
   );
 }
