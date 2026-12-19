@@ -139,7 +139,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
 
   // ── Menu ──────────────────────────────────────────────────────────────────
   const items = useMemo(() => data?.items ?? [], [data]);
-  const popular = useMemo(() => items.filter((i) => i.isPopular || i.isFeatured), [items]);
+  const popular = useMemo(() => items.filter((i) => i.isPopular), [items]);
   const extras = useMemo(() => items.filter((i) => QUICK_EXTRA.test(i.name)), [items]);
   const categories = (data?.categories ?? []).filter((c) => items.some((i) => i.categoryId === c.id));
   const current = tab ?? (popular.length ? "popular" : categories[0]?.id);
@@ -151,7 +151,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
     : current === "extras" ? extras
     : items.filter((i) => i.categoryId === current && (subcat === null || i.subcategoryId === subcat));
   const sections = [
-    ...(popular.length ? [{ id: "popular" as const, name: "Popular", imageUrl: popular.find((i) => i.imageUrl)?.imageUrl }] : []),
+    { id: "popular" as const, name: "Popular", imageUrl: popular.find((i) => i.imageUrl)?.imageUrl },
     ...(extras.length ? [{ id: "extras" as const, name: "Naan, salad, drinks", imageUrl: null }] : []),
     ...categories.map((c) => ({ id: c.id, name: c.name, imageUrl: c.imageUrl })),
   ];
@@ -396,7 +396,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
         )}
         <div className="grid flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 overflow-y-auto p-2" ref={dishes} data-testid="pos-dishes">
           {isLoading && Array.from({ length: 10 }).map((_, k) => <Skeleton key={k} className="h-36 rounded-lg" />)}
-          {!isLoading && !visible.length && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">No dish found. Try a shorter word.</p>}
+          {!isLoading && !visible.length && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">{!search && current === "popular" ? "No dish is marked Popular yet. On the Menu page, open a dish and turn on Popular." : "No dish found. Try a shorter word."}</p>}
           {visible.map((it) => {
             const sizes = sizesOf(it);
             const inOrder = lines.reduce((n, l) => n + (l.menuItemId === it.id ? l.quantity : 0), 0);
