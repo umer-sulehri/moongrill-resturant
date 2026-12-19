@@ -185,4 +185,22 @@ export const opsApi = {
     receivedBy?: string;
     notes?: string;
   }) => req<RiderCashHandover>("/api/delivery/handovers", { method: "POST", body: JSON.stringify(body) }),
+
+  // Inventory Stores & Stock Out
+  createStore: (body: { branchId?: number; name: string; storeType?: string }) =>
+    req<unknown>("/api/inventory/stores", { method: "POST", body: JSON.stringify(body) }),
+  createRawCategory: (body: { name: string; description?: string }) =>
+    req<unknown>("/api/inventory/categories", { method: "POST", body: JSON.stringify(body) }),
+  stockOutToCenter: (body: {
+    inventoryItemId: number;
+    fromStoreName?: string;
+    toStoreName: string;
+    quantity: number;
+    reason?: string;
+    actor?: string;
+  }) => req<unknown>("/api/inventory/stock-out", { method: "POST", body: JSON.stringify(body) }),
+
+  // Purchasing Vendor Categories
+  createVendorCategory: (body: { name: string; description?: string }) =>
+    req<unknown>("/api/purchasing/vendor-categories", { method: "POST", body: JSON.stringify(body) }),
 };

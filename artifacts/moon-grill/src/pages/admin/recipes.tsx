@@ -52,17 +52,6 @@ export default function RecipesPage() {
     onError: (e: Error) => toast({ title: "Failed to save recipe", description: e.message, variant: "destructive" }),
   });
 
-  // The same center has one code in every branch, so each is listed once.
-  const centers = (inventory?.stores ?? []).filter((s, i, all) => s.storeType === "kitchen_center" && all.findIndex((x) => x.code === s.code) === i);
-  const setCenter = useMutation({
-    mutationFn: (v: { id: number; code: string | null }) => erpApi.setRecipeCenter(v.id, v.code),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp", "recipes"] });
-      toast({ title: "Saved. This dish now uses that center's stock." });
-    },
-    onError: (e: Error) => toast({ title: "Not saved", description: e.message, variant: "destructive" }),
-  });
-
   const deleteRecipe = useMutation({
     mutationFn: (id: number) => erpApi.deleteRecipe(id),
     onSuccess: () => {
@@ -130,18 +119,7 @@ export default function RecipesPage() {
               title={r.menuItemName}
               action={
                 <div className="flex items-center gap-2">
-                  <select
-                    aria-label={`${r.menuItemName}: center that cooks it`}
-                    data-testid={`recipe-center-${r.id}`}
-                    value={r.usesCenterCode ?? ""}
-                    onChange={(e) => setCenter.mutate({ id: r.id, code: e.target.value || null })}
-                    className="h-9 rounded-lg border bg-background px-2 text-xs font-medium"
-                  >
-                    {!r.usesCenterCode && <option value="">Main store</option>}
-                    {centers.map((c) => (
-                      <option key={c.code} value={c.code ?? ""}>{c.icon} {c.name}</option>
-                    ))}
-                  </select>
+                  <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px]">{r.kitchenStation}</span>
                   <button
                     onClick={() => deleteRecipe.mutate(r.id)}
                     className="text-muted-foreground hover:text-rose-600"
