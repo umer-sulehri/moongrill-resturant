@@ -31,6 +31,11 @@ export interface OrderCreateInput {
   tableNumber?: string | null;
   /** Takeaway only. The guest pays when they collect the food. */
   payLater?: boolean;
+  /**
+     * Delivery orders taken by staff only. The rider who will bring it.
+     * @nullable
+     */
+  deliveryRiderId?: number | null;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */

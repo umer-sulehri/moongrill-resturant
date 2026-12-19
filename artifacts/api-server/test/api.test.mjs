@@ -392,6 +392,24 @@ test("pickups and deliveries get their own numbers, never the same one twice", a
   await q("update orders set status = 'cancelled' where daily_number >= 900");
 });
 
+test("staff choose the rider while taking a delivery", async () => {
+  const [zone] = (await api("GET", "/branches")).body[0].deliveryZones;
+  const rider = (await api("POST", "/delivery/riders", { name: "Rider One", phone: "0300" }, "cashier1")).body;
+  const delivery = { orderType: "delivery", paymentMethod: "cod", deliveryAddress: "Street 1", deliveryZone: zone.name };
+  const o = await posOrder({ ...delivery, deliveryRiderId: rider.id });
+  assert.equal(o.deliveryRiderId, rider.id);
+  assert.equal(o.deliveryRiderName, "Rider One");
+  assert.equal((await posOrder(delivery)).deliveryRiderId, null, "a rider can be chosen later");
+  assert.equal((await posOrder({ orderType: "pickup", deliveryRiderId: rider.id })).deliveryRiderId, null);
+  assert.equal((await api("POST", "/orders", order({ ...delivery, channel: "pos", deliveryRiderId: 999999 }), "cashier1")).status, 400);
+  // A guest on the website cannot choose a rider.
+  const web = (await api("POST", "/orders", order({ ...delivery, deliveryRiderId: rider.id, items: [{ menuItemId: dish.id, variantId: dish.variants[0].id, addonOptionIds: [], quantity: 5 }] }))).body;
+  assert.ok(web.id, JSON.stringify(web));
+  assert.deepEqual(await q("select delivery_rider_id from orders where id = $1", [web.id]), [{ delivery_rider_id: null }]);
+  // The rider is already known, so the order can leave.
+  assert.equal((await api("PATCH", `/delivery/orders/${o.id}`, { deliveryStatus: "out_for_delivery" }, "cashier1")).status, 200);
+});
+
 test("takeaway can be paid when it is collected", async () => {
   const o = await posOrder({ orderType: "pickup", payLater: true });
   assert.equal(o.paymentStatus, "unpaid");

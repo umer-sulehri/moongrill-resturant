@@ -58,6 +58,10 @@ export interface Order {
   taxAmount: number;
   serviceChargeAmount: number;
   deliveryFee: number;
+  /** @nullable */
+  deliveryRiderId?: number | null;
+  /** @nullable */
+  deliveryRiderName?: string | null;
   extraCharges?: OrderExtraChargesItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];

@@ -8,6 +8,7 @@ import {
   ordersTable,
   orderItemsTable,
   reservationsTable,
+  deliveryRidersTable,
 } from "@workspace/db";
 import {
   CreateOrderBody,
@@ -300,6 +301,17 @@ router.post("/orders", async (req: Request, res: Response) => {
       paymentStatus = "verified";
     }
 
+    // Staff may choose the rider straight away. A guest on the website cannot.
+    let rider: typeof deliveryRidersTable.$inferSelect | undefined;
+    if (channel === "pos" && d.orderType === "delivery" && d.deliveryRiderId) {
+      [rider] = await db
+        .select()
+        .from(deliveryRidersTable)
+        .where(eq(deliveryRidersTable.id, d.deliveryRiderId));
+      if (!rider?.isActive || (rider.branchId != null && rider.branchId !== branch.id))
+        throw new HttpError(400, "This rider is not in the list any more. Choose another one.");
+    }
+
     const couponCode = d.couponCode?.trim().toUpperCase() || null;
     const { createdOrder, createdItems } = await db.transaction(async (tx) => {
       let discountAmount = 0;
@@ -354,6 +366,8 @@ router.post("/orders", async (req: Request, res: Response) => {
               ? String(req.body.linkedTableName)
               : null,
           deliveryStatus: d.orderType === "delivery" ? "new" : null,
+          deliveryRiderId: rider?.id ?? null,
+          deliveryRiderName: rider?.name ?? null,
           pickupTime: d.pickupTime ?? null,
           customerNotes: d.customerNotes ?? null,
           couponCode,

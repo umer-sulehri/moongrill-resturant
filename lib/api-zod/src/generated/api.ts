@@ -1003,6 +1003,8 @@ export const ListOrdersResponseItem = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1058,6 +1060,7 @@ export const CreateOrderBody = zod.object({
   "deliveryZone": zod.string().nullish(),
   "tableNumber": zod.string().nullish(),
   "payLater": zod.boolean().optional().describe('Takeaway only. The guest pays when they collect the food.'),
+  "deliveryRiderId": zod.int().nullish().describe('Delivery orders taken by staff only. The rider who will bring it.'),
   "pickupTime": zod.string().nullish(),
   "customerNotes": zod.string().nullish(),
   "couponCode": zod.string().nullish(),
@@ -1103,6 +1106,8 @@ export const CreateOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1169,6 +1174,8 @@ export const TrackOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1235,6 +1242,8 @@ export const GetOrderResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1307,6 +1316,8 @@ export const UpdateOrderStatusResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1378,6 +1389,8 @@ export const VerifyOrderPaymentResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),
@@ -1958,6 +1971,8 @@ export const GetAdminDashboardResponse = zod.object({
   "taxAmount": zod.number(),
   "serviceChargeAmount": zod.number(),
   "deliveryFee": zod.number(),
+  "deliveryRiderId": zod.int().nullish(),
+  "deliveryRiderName": zod.string().nullish(),
   "extraCharges": zod.array(zod.object({
   "id": zod.int(),
   "name": zod.string(),

@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Bike, CheckCircle2, Minus, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { DishImage } from "@/components/dish-image";
-import { OrderActions, OrderSoFar } from "@/components/open-order";
+import { OrderActions, OrderSoFar, RiderSelect } from "@/components/open-order";
 import { ItemCustomizer, type CustomizedLine } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { returningGuest } from "@/lib/guest";
@@ -87,6 +87,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
   const [phone, setPhone] = useState(params.get("phone") ?? "");
   const [addr, setAddr] = useState("");
   const [zone, setZone] = useState("");
+  const [rider, setRider] = useState<number | null>(null);
   const [payChoice, setPayChoice] = useState<OrderCreateInputPaymentMethod | "later" | null>(null);
 
   const [tab, setTab] = useState<number | "popular" | "extras" | null>(null);
@@ -223,9 +224,9 @@ function TakeOrder({ branchId }: { branchId: number }) {
     setProblem(null);
     // Nothing of this guest may stay for the next one.
     setLines([]); setTable(""); setSeparate(false); setOpenId(0); setPack(false); setNoteFor(null);
-    setName(""); setPhone(""); setAddr(""); setZone(""); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
+    setName(""); setPhone(""); setAddr(""); setZone(""); setRider(null); setPayChoice(null); setQ(""); setTab(null); setSubcat(null);
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
-    for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey()]) qc.invalidateQueries({ queryKey });
+    for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey(), ["delivery"]]) qc.invalidateQueries({ queryKey });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -237,7 +238,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
     if (missing) return goTo(missing[1]);
     const failed = (e: unknown) => {
       warn("Not sent", errMsg(e));
-      for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey(), getGetBranchMenuQueryKey(p)]) qc.invalidateQueries({ queryKey });
+      for (const queryKey of [getListOrdersQueryKey(), getListTablesQueryKey(), getGetBranchMenuQueryKey(p), ["delivery"]]) qc.invalidateQueries({ queryKey });
     };
     const wanted = lines.map((l) => ({
       menuItemId: l.menuItemId, variantId: l.variantId, addonOptionIds: l.addonOptionIds, quantity: l.quantity, specialInstructions: l.specialInstructions.trim() || null,
@@ -259,6 +260,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
           tableNumber: type === "dine_in" ? (tableRow?.name ?? "Walk-in") : type === "pickup" && tableRow ? `${tableRow.name} (Take Away)` : null,
           deliveryAddress: type === "delivery" ? addr.trim() : null,
           deliveryZone: type === "delivery" ? zone : null,
+          deliveryRiderId: type === "delivery" ? rider : null,
           items: wanted,
         },
       },
@@ -374,11 +376,11 @@ function TakeOrder({ branchId }: { branchId: number }) {
                 className={cn("min-h-[60px] min-w-0 rounded-lg border px-2 py-1 text-left leading-tight", addTo?.id === o.id ? "border-primary bg-primary text-primary-foreground" : o.status === "ready" ? "border-emerald-400 bg-emerald-100 text-emerald-950" : o.status === "dispatched" ? "border-sky-300 bg-sky-100 text-sky-950" : "border-yellow-400 bg-yellow-100 text-yellow-950")}>
                 <span className="flex items-baseline justify-between gap-1"><b>{orderLabel(o)}</b><span className={cn("shrink-0 text-[11px]", isLate(o) && addTo?.id !== o.id && "font-bold text-red-700")}>{ago(o.createdAt)}</span></span>
                 <span className="block truncate text-xs">{[o.customerName !== "Walk-in Guest" && o.customerName, o.deliveryAddress].filter(Boolean).join(", ") || "No name"}</span>
-                <span className="block truncate text-[11px]">{o.paymentStatus === "verified" ? "Paid" : "Not paid"}, {STAGE[o.status].toLowerCase()}</span>
+                <span className="block truncate text-[11px]">{type === "delivery" ? o.deliveryRiderName ?? "No rider" : o.paymentStatus === "verified" ? "Paid" : "Not paid"}, {STAGE[o.status].toLowerCase()}</span>
               </button>
             ))}
           </div>
-          {!addTo && <div className="grid gap-2 p-0.5 sm:grid-cols-2 md:grid-cols-4">
+          {!addTo && <div className={cn("grid gap-2 p-0.5 sm:grid-cols-2", type === "delivery" ? "md:grid-cols-5" : "md:grid-cols-4")}>
             <Field label={type === "delivery" ? "Phone" : "Phone (optional)"}><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0300 1234567" className="h-11" data-testid="pos-phone" /></Field>
             <Field label="Name (optional)"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Guest name" className="h-11" data-testid="pos-name" /></Field>
             {type === "delivery" ? (
@@ -390,6 +392,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
                     {data?.branch.deliveryZones.map((z) => <option key={z.name} value={z.name}>{z.name} ({pkr(z.fee)})</option>)}
                   </select>
                 </Field>
+                <Field label="Rider (optional)"><RiderSelect branchId={branchId} value={rider} onChange={setRider} /></Field>
               </>
             ) : (
               <Field label="Sitting at a table?">

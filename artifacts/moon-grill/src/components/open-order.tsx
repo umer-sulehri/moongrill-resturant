@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Receipt as ReceiptIcon, X } from "lucide-react";
 import { getListOrdersQueryKey, getListTablesQueryKey, useUpdateOrderStatus, type Branch, type Order } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ReceiptDialog, billReceipt, orderReceipt, type ReceiptData } from "@/components/receipt";
 import { erpApi } from "@/lib/erp-api";
+import { opsApi } from "@/lib/ops-api";
 import { useStaff } from "@/lib/staff";
+import { cn } from "@/lib/utils";
 import { ago, errMsg, orderLabel, pkr, STAGE } from "@/lib/format";
 
 const CHARGES = ["Packing", "Service", "Decoration"];
@@ -16,12 +18,34 @@ type Warn = (title: string, text: string) => void;
 
 function useOrderChange(warn: Warn) {
   const qc = useQueryClient();
-  const refresh = () => Promise.all([getListOrdersQueryKey(), getListTablesQueryKey(), ["erp", "billing"]].map((queryKey) => qc.invalidateQueries({ queryKey })));
+  const refresh = () => Promise.all([getListOrdersQueryKey(), getListTablesQueryKey(), ["erp", "billing"], ["delivery"]].map((queryKey) => qc.invalidateQueries({ queryKey })));
   const run = useMutation({
     mutationFn: async (work: () => Promise<unknown>) => { await work(); await refresh(); },
     onError: (e) => { warn("Not saved", errMsg(e)); refresh(); },
   });
   return { run, refresh };
+}
+
+/** The riders of this branch. Says who is free and who already has an order. */
+export function RiderSelect({ branchId, value, onChange, disabled, className }: {
+  branchId: number; value: number | null; onChange: (id: number | null) => void; disabled?: boolean; className?: string;
+}) {
+  const { data, isLoading } = useQuery({ queryKey: ["delivery", branchId], queryFn: () => opsApi.getDeliveryDashboard(branchId), refetchInterval: 15000 });
+  const riders = (data?.riders ?? []).filter((r) => r.id === value || (r.isActive && r.status !== "off_duty"));
+  const doing = (id: number) => {
+    const his = ((data?.orders ?? []) as unknown as Order[]).filter((o) => o.deliveryRiderId === id && !["completed", "cancelled"].includes(o.status));
+    const out = his.filter((o) => o.status === "dispatched");
+    if (out.length) return `out with ${out.map(orderLabel).join(", ")}`;
+    return his.length ? `has ${his.map(orderLabel).join(", ")}` : "free";
+  };
+  if (data && !riders.length)
+    return <Link href="/admin/delivery" className={cn("flex h-11 items-center text-sm font-medium text-primary underline", className)} data-testid="pos-no-riders">No riders on duty. Add one</Link>;
+  return (
+    <select aria-label="Rider" value={value ?? ""} disabled={disabled || isLoading} onChange={(e) => onChange(Number(e.target.value) || null)} data-testid="pos-rider" className={cn("h-11 w-full rounded-lg border bg-background px-3 text-sm", className)}>
+      <option value="">Choose a rider</option>
+      {riders.map((r) => <option key={r.id} value={r.id}>{r.name}, {doing(r.id)}</option>)}
+    </select>
+  );
 }
 
 /** What was already ordered: guest, dishes and charges. */
@@ -112,6 +136,12 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
       onSuccess: () => { refresh(); if (done) onFinished(done); },
       onError: (e) => warn("Not saved", errMsg(e)),
     });
+  const deliver = (body: Record<string, unknown>, done?: string) =>
+    run.mutate(() => opsApi.updateDeliveryOrder(o.id, body), { onSuccess: () => { if (done) onFinished(done); } });
+  const riderLeaves = () => {
+    if (o.status !== "ready" && !confirm("The kitchen has not marked this order ready. Send it with the rider anyway?")) return;
+    deliver({ deliveryStatus: "out_for_delivery" });
+  };
   const finish = () => {
     if (["accepted", "preparing"].includes(o.status) && !confirm("The kitchen has not marked this order ready. Finish it anyway?")) return;
     move("completed", `${orderLabel(o)} is finished`);
@@ -137,6 +167,14 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
 
       {!adding && (
         <>
+          {o.orderType === "delivery" && o.status !== "pending" && can("orders.manage") && (
+            <div className="flex items-center gap-3 text-sm">
+              <span className="shrink-0 font-medium">Rider</span>
+              {o.status === "dispatched"
+                ? <span data-testid="pos-rider-name">{o.deliveryRiderName}</span>
+                : <RiderSelect branchId={o.branchId} value={o.deliveryRiderId ?? null} disabled={busy} onChange={(id) => deliver({ deliveryRiderId: id })} className="h-10 min-w-0 flex-1" />}
+            </div>
+          )}
           <div className="flex items-baseline justify-between font-bold"><span>Total</span><span className="text-xl tabular-nums" data-testid="pos-order-total">{pkr(o.grandTotal)}</span></div>
           {form === "pay" ? (
             <div className="space-y-2">
@@ -148,10 +186,17 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
             can("orders.manage") && <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={() => move("accepted")} data-testid="pos-accept">Accept and send to kitchen</Button>
           ) : !paid && !riderCash ? (
             <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={() => setForm("pay")} data-testid="pos-take-payment">Take payment</Button>
-          ) : o.orderType === "delivery" ? (
+          ) : o.orderType === "delivery" ? can("orders.manage") && (
             <>
               {!paid && <p className="text-sm text-muted-foreground">The rider collects the cash.</p>}
-              <Link href="/admin/delivery" className="grid h-12 w-full place-items-center rounded-md bg-primary text-base font-bold text-primary-foreground">Choose a rider</Link>
+              {o.status === "dispatched" ? (
+                <>
+                  <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={() => deliver({ deliveryStatus: "delivered", codCollected: riderCash }, `${orderLabel(o)} is delivered`)} data-testid="pos-delivered">Delivered</Button>
+                  <Link href="/admin/delivery" className="block text-center text-sm text-muted-foreground underline">Could not deliver it?</Link>
+                </>
+              ) : (
+                <Button className="h-12 w-full text-base font-bold" disabled={busy || !o.deliveryRiderId} onClick={riderLeaves} data-testid="pos-rider-left">{o.deliveryRiderId ? "Rider left with the food" : "Choose a rider first"}</Button>
+              )}
             </>
           ) : can("orders.manage") && (
             <Button className="h-12 w-full text-base font-bold" disabled={busy} onClick={finish} data-testid="pos-finish">{o.orderType === "pickup" ? "Guest collected it" : "Guest left, finish"}</Button>

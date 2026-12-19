@@ -2001,6 +2001,10 @@ components:
           type: number
         deliveryFee:
           type: number
+        deliveryRiderId:
+          type: ["integer", "null"]
+        deliveryRiderName:
+          type: ["string", "null"]
         extraCharges:
           type: array
           items:
@@ -2082,6 +2086,9 @@ components:
         payLater:
           type: boolean
           description: Takeaway only. The guest pays when they collect the food.
+        deliveryRiderId:
+          type: ["integer", "null"]
+          description: Delivery orders taken by staff only. The rider who will bring it.
         pickupTime:
           type: ["string", "null"]
         customerNotes:

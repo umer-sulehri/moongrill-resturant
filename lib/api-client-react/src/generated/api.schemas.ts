@@ -583,6 +583,10 @@ export interface Order {
   taxAmount: number;
   serviceChargeAmount: number;
   deliveryFee: number;
+  /** @nullable */
+  deliveryRiderId?: number | null;
+  /** @nullable */
+  deliveryRiderName?: string | null;
   extraCharges?: OrderExtraChargesItem[];
   grandTotal: number;
   items: OrderItemSnapshot[];
@@ -649,6 +653,11 @@ export interface OrderCreateInput {
   tableNumber?: string | null;
   /** Takeaway only. The guest pays when they collect the food. */
   payLater?: boolean;
+  /**
+     * Delivery orders taken by staff only. The rider who will bring it.
+     * @nullable
+     */
+  deliveryRiderId?: number | null;
   /** @nullable */
   pickupTime?: string | null;
   /** @nullable */
