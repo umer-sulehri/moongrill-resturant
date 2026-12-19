@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useListKitchenTickets, getListKitchenTicketsQueryKey, useUpdateOrderStatus, type OrderStatusUpdateStatus } from "@workspace/api-client-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { ChefHat, Timer, CheckCheck, RotateCcw } from "lucide-react";
+import { ChefHat, Timer, RotateCcw } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { useAdminScope } from "@/lib/store";
@@ -12,11 +12,19 @@ import { TYPE_LABEL, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
-const STATIONS = ["All", "Grill", "Karahi & Desi", "Fast Food", "Drinks & Desserts"];
+const STATIONS = ["All", "Grill", "Karahi & Desi", "Main Kitchen", "Fast Food", "Drinks & Desserts"];
+/** One tap moves a dish on: waiting, cooking, ready. */
+const DISH: Record<string, { to: string; l: string; tone: string }> = {
+  queued: { to: "preparing", l: "Start", tone: "border-primary text-primary" },
+  preparing: { to: "ready", l: "Done", tone: "border-amber-500 bg-amber-50 text-amber-900" },
+  ready: { to: "preparing", l: "✓ Ready", tone: "border-emerald-600 bg-emerald-600 text-white" },
+  served: { to: "ready", l: "Served", tone: "border-stone-300 text-stone-600" },
+  voided: { to: "queued", l: "Put back", tone: "border-stone-300 text-stone-600" },
+};
 const NEXT: Record<string, { s: OrderStatusUpdateStatus; l: string } | undefined> = {
   pending: { s: "accepted", l: "Accept" },
   accepted: { s: "preparing", l: "Start cooking" },
-  preparing: { s: "ready", l: "Mark ready" },
+  preparing: { s: "ready", l: "All ready" },
 };
 
 export default function Kitchen() {
@@ -38,8 +46,9 @@ export default function Kitchen() {
       opsApi.bumpOrderItems(orderId, kitchenStatus),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: getListKitchenTicketsQueryKey() });
-      toast({ title: "Ticket updated" });
+      toast({ title: "Order updated" });
     },
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30000); return () => clearInterval(t); }, []);
@@ -50,7 +59,7 @@ export default function Kitchen() {
   };
 
   return (
-    <AdminLayout title="Kitchen Display" actions={<span className="text-xs text-muted-foreground">Updated {new Date(dataUpdatedAt || Date.now()).toLocaleTimeString()}</span>}>
+    <AdminLayout title="Kitchen" actions={<span className="text-xs text-muted-foreground">Updated {new Date(dataUpdatedAt || Date.now()).toLocaleTimeString()}</span>}>
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar mb-4">
         {STATIONS.map((s) => <button key={s} onClick={() => setStation(s)} data-testid={`station-${s}`} className={cn("shrink-0 rounded-lg px-4 py-2 text-sm font-medium border", station === s ? "bg-foreground text-background" : "bg-card")}>{s}</button>)}
       </div>
@@ -82,15 +91,14 @@ export default function Kitchen() {
                     <div key={it.id} className={cn("px-4 py-2.5", ks === "ready" && "bg-emerald-50/70", ks === "voided" && "opacity-50 line-through")}>
                       <div className="flex items-start justify-between gap-2">
                         <p className="font-semibold"><span className="text-primary text-lg mr-1">{it.quantity}x</span>{it.itemName}{it.variantName ? <span className="text-muted-foreground font-normal"> · {it.variantName}</span> : null}</p>
-                        <select
-                          value={ks}
-                          onChange={(e) => itemUpd.mutate({ orderId: t.orderId, itemId: it.id, kitchenStatus: e.target.value })}
-                          className="h-6 rounded border bg-background px-1.5 text-[10px] font-semibold uppercase"
+                        <button
+                          disabled={itemUpd.isPending}
+                          onClick={() => itemUpd.mutate({ orderId: t.orderId, itemId: it.id, kitchenStatus: (DISH[ks] ?? DISH.queued).to })}
+                          data-testid={`dish-${it.id}`}
+                          className={cn("h-9 min-w-20 shrink-0 rounded-lg border-2 px-3 text-sm font-bold no-underline", (DISH[ks] ?? DISH.queued).tone)}
                         >
-                          {["queued", "preparing", "ready", "served", "voided"].map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                        </select>
+                          {(DISH[ks] ?? DISH.queued).l}
+                        </button>
                       </div>
                       {it.addons.map((a) => <p key={a.addonOptionId} className="text-sm text-muted-foreground">+ {a.optionName}</p>)}
                       {it.specialInstructions && <p className="text-sm font-medium text-primary bg-primary/5 rounded px-2 py-0.5 mt-1">{it.specialInstructions}</p>}
@@ -101,19 +109,18 @@ export default function Kitchen() {
               </div>
               {t.customerNotes && <p className="mx-4 mb-2 text-xs rounded bg-amber-50 border border-amber-200 p-2">{t.customerNotes}</p>}
               <div className="p-3 border-t flex gap-2">
-                {next && (
-                  <Button className="flex-1 h-10" disabled={upd.isPending} data-testid={`button-advance-${t.orderId}`} onClick={() => upd.mutate({ id: t.orderId, data: { status: next.s } }, {
-                    onSuccess: () => { qc.invalidateQueries({ queryKey: getListKitchenTicketsQueryKey() }); toast({ title: `${t.orderNumber}: ${next.l}` }); },
-                    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
-                  })}>{next.l}</Button>
-                )}
-                {t.status !== "ready" ? (
-                  <Button size="icon" variant="outline" className="h-10 w-10 shrink-0" title="Bump all items ready" onClick={() => bumpMut.mutate({ orderId: t.orderId, kitchenStatus: "ready" })}>
-                    <CheckCheck className="h-4 w-4 text-emerald-700" />
-                  </Button>
+                {next ? (
+                  <Button className="h-12 flex-1 text-base" disabled={upd.isPending || bumpMut.isPending} data-testid={`button-advance-${t.orderId}`} onClick={() => {
+                    // Cooking and ready also mark every dish on the ticket.
+                    if (next.s !== "accepted") return bumpMut.mutate({ orderId: t.orderId, kitchenStatus: next.s });
+                    upd.mutate({ id: t.orderId, data: { status: next.s } }, {
+                      onSuccess: () => { qc.invalidateQueries({ queryKey: getListKitchenTicketsQueryKey() }); toast({ title: `${t.orderNumber} accepted` }); },
+                      onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
+                    });
+                  }}>{next.l}</Button>
                 ) : (
-                  <Button size="icon" variant="outline" className="h-10 w-10 shrink-0" title="Recall ticket to preparing" onClick={() => bumpMut.mutate({ orderId: t.orderId, kitchenStatus: "preparing" })}>
-                    <RotateCcw className="h-4 w-4 text-amber-700" />
+                  <Button variant="outline" className="h-12 flex-1" disabled={bumpMut.isPending} onClick={() => bumpMut.mutate({ orderId: t.orderId, kitchenStatus: "preparing" })}>
+                    <RotateCcw className="mr-1.5 h-4 w-4" /> Not ready yet
                   </Button>
                 )}
               </div>

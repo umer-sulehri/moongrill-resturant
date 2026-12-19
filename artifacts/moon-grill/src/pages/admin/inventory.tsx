@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
@@ -14,6 +15,7 @@ const UNITS = ["kg", "g", "litre", "ml", "piece", "pack"];
 export default function InventoryPage() {
   const { scope } = useAdminScope();
   const { toast } = useToast();
+  const { can } = useStaff();
   const qc = useQueryClient();
   const [tab, setTab] = useState<"stock" | "stores" | "movements" | "wastage">("stock");
   const [selectedCat, setSelectedCat] = useState<string>("all");
@@ -30,6 +32,7 @@ export default function InventoryPage() {
   const { data: purchasing } = useQuery({
     queryKey: ["erp", "purchasing", scope],
     queryFn: () => erpApi.getPurchasing(scope),
+    enabled: can("purchasing.manage", "inventory.manage"),
   });
 
   // Add item form
@@ -117,7 +120,7 @@ export default function InventoryPage() {
 
   return (
     <AdminLayout
-      title="Inventory & Stock"
+      title="Stock"
       requiredPermission="inventory.view"
       actions={
         <button

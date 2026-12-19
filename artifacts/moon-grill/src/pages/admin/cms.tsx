@@ -85,7 +85,7 @@ function HeroSlides() {
     if (id) u.mutate({ id, data: { ...body, sortOrder: Number(body.sortOrder ?? 0) } }, o); else c.mutate({ data: { ...body, sortOrder: Number(body.sortOrder ?? 0) } }, o);
   }
   return (
-    <Panel title="Hero slides" action={<Button size="sm" onClick={() => setD({ eyebrow: "", title: "", subtitle: "", ctaLabel: "Order now", ctaHref: "/menu", imageUrl: "/images/hero-karahi.jpg", sortOrder: (data?.length ?? 0) + 1, isActive: true })} data-testid="button-new-slide"><Plus className="h-4 w-4 mr-1" />Slide</Button>}>
+    <Panel title="Home page banners" action={<Button size="sm" onClick={() => setD({ eyebrow: "", title: "", subtitle: "", ctaLabel: "Order now", ctaHref: "/menu", imageUrl: "/images/hero-karahi.jpg", sortOrder: (data?.length ?? 0) + 1, isActive: true })} data-testid="button-new-slide"><Plus className="h-4 w-4 mr-1" />Slide</Button>}>
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3 p-4">
         {isLoading && <Skeleton className="h-40" />}
         {data?.sort((a, b) => a.sortOrder - b.sortOrder).map((s) => (
@@ -99,10 +99,10 @@ function HeroSlides() {
       </div>
       <Dialog open={!!d} onOpenChange={(v) => !v && setD(null)}>
         <DialogContent className="bg-card"><DialogTitle>{d?.id ? "Edit slide" : "New slide"}</DialogTitle>{d && <div className="grid grid-cols-2 gap-3">
-          {([["eyebrow", "Eyebrow"], ["title", "Title"], ["ctaLabel", "CTA label"], ["ctaHref", "CTA link"]] as const).map(([k, l]) => <div key={k}><Label>{l}</Label><Input value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} data-testid={`input-slide-${k}`} /></div>)}
+          {([["eyebrow", "Small heading"], ["title", "Title"], ["ctaLabel", "Button text"], ["ctaHref", "Button link"]] as const).map(([k, l]) => <div key={k}><Label>{l}</Label><Input value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} data-testid={`input-slide-${k}`} /></div>)}
           <div className="col-span-2"><Label>Subtitle</Label><Textarea value={d.subtitle} onChange={(e) => setD({ ...d, subtitle: e.target.value })} /></div>
           <div><Label>Image URL</Label><Input value={d.imageUrl} onChange={(e) => setD({ ...d, imageUrl: e.target.value })} /></div>
-          <div><Label>Sort order</Label><Input type="number" value={d.sortOrder ?? 0} onChange={(e) => setD({ ...d, sortOrder: Number(e.target.value) })} /></div>
+          <div><Label>Position</Label><Input type="number" value={d.sortOrder ?? 0} onChange={(e) => setD({ ...d, sortOrder: Number(e.target.value) })} /></div>
           <Button className="col-span-2" disabled={!d.title || c.isPending || u.isPending} onClick={save} data-testid="button-save-slide">Save</Button>
         </div>}</DialogContent>
       </Dialog>
@@ -117,7 +117,7 @@ function Testimonials() {
   const inv = () => { qc.invalidateQueries({ queryKey: getListTestimonialsQueryKey() }); qc.invalidateQueries({ queryKey: getGetHomepageContentQueryKey() }); };
   const sorted = [...(data ?? [])].sort((a, b) => Number(a.isPublished) - Number(b.isPublished));
   return (
-    <Panel title={`Testimonials · ${data?.filter((t) => !t.isPublished).length ?? 0} awaiting approval`}>
+    <Panel title={`Reviews · ${data?.filter((t) => !t.isPublished).length ?? 0} awaiting approval`}>
       <div className="divide-y">
         {isLoading && <Skeleton className="h-32 m-4" />}
         {sorted.map((t) => (
@@ -160,9 +160,9 @@ function Settings() {
 
 export default function CMS() {
   return (
-    <AdminLayout title="Website & Promotions">
+    <AdminLayout title="Website">
       <Tabs defaultValue="promos">
-        <TabsList className="mb-4 bg-card border"><TabsTrigger value="promos">Coupons</TabsTrigger><TabsTrigger value="slides">Hero Slides</TabsTrigger><TabsTrigger value="reviews">Testimonials</TabsTrigger><TabsTrigger value="settings">Story & Branding</TabsTrigger></TabsList>
+        <TabsList className="mb-4 bg-card border"><TabsTrigger value="promos">Coupons</TabsTrigger><TabsTrigger value="slides">Banners</TabsTrigger><TabsTrigger value="reviews">Reviews</TabsTrigger><TabsTrigger value="settings">Story and contact</TabsTrigger></TabsList>
         <TabsContent value="promos"><Promotions /></TabsContent>
         <TabsContent value="slides"><HeroSlides /></TabsContent>
         <TabsContent value="reviews"><Testimonials /></TabsContent>

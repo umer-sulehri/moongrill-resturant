@@ -65,7 +65,7 @@ export default function FinancePage() {
 
   return (
     <AdminLayout
-      title="Finance, Accounts & P&L"
+      title="Money in and out"
       requiredPermission="finance.view"
       actions={
         <button onClick={() => setShowAdd(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3.5 py-2 text-xs font-medium">

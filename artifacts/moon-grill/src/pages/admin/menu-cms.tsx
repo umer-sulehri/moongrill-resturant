@@ -19,11 +19,12 @@ import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Upload, X } from "lucide-reac
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useFileUpload } from "@/lib/upload";
 import { opsApi } from "@/lib/ops-api";
-import { img, pkr, slugify, errMsg } from "@/lib/format";
+import { pkr, slugify, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { DishImage } from "@/components/dish-image";
 
-const STATIONS = ["Grill", "Karahi & Desi", "Fast Food", "Drinks & Desserts"];
+const STATIONS = ["Grill", "Karahi & Desi", "Main Kitchen", "Fast Food", "Drinks & Desserts"];
 
 const DEFAULT_CATEGORY_IMAGES = [
   { label: "Karahi & Desi", url: "/images/dish-mutton-karahi.jpg" },
@@ -48,7 +49,7 @@ function ImageField({ value, onChange }: { value: string; onChange: (v: string) 
   const { toast } = useToast();
   return (
     <div className="flex gap-3 items-start">
-      <img src={img(value)} alt="" className="h-16 w-16 rounded-lg object-cover border" />
+      <DishImage url={value} name="" className="h-16 w-16 shrink-0 rounded-lg border" />
       <div className="flex-1 space-y-2">
         <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="/images/dish.jpg or upload" />
         <label className="inline-flex items-center gap-1.5 text-xs text-primary cursor-pointer"><Upload className="h-3.5 w-3.5" />{uploading ? "Uploading..." : "Upload image"}
@@ -80,13 +81,13 @@ function Categories() {
     if (edit.id) update.mutate({ id: edit.id, data: body }, opts); else create.mutate({ data: body }, opts);
   }
   return (
-    <Panel title={`Categories (${cats.length})`} action={<Button size="sm" onClick={() => setEdit({ isPublished: true })} data-testid="button-new-category"><Plus className="h-4 w-4 mr-1" />Category</Button>}>
+    <Panel title={`Categories (${cats.length})`} action={<Button size="sm" onClick={() => setEdit({ isPublished: true })} data-testid="button-new-category"><Plus className="h-4 w-4 mr-1" />New category</Button>}>
       <div className="divide-y">
         {isLoading && <Skeleton className="h-40 m-4" />}
         {cats.map((c, i) => (
           <div key={c.id} className="flex items-center gap-3 px-5 py-2.5" data-testid={`row-category-${c.id}`}>
             <div className="flex flex-col"><button onClick={() => move(i, -1)} disabled={i === 0} className="disabled:opacity-20"><ArrowUp className="h-3.5 w-3.5" /></button><button onClick={() => move(i, 1)} disabled={i === cats.length - 1} className="disabled:opacity-20"><ArrowDown className="h-3.5 w-3.5" /></button></div>
-            <img src={img(c.imageUrl)} alt="" className="h-9 w-9 rounded object-cover" />
+            <DishImage url={c.imageUrl} name={c.name} className="h-9 w-9 shrink-0 rounded" />
             <div className="flex-1"><p className="font-medium">{c.name}</p><p className="text-xs text-muted-foreground">/{c.slug} · order {c.sortOrder}</p></div>
             <Switch checked={c.isPublished} onCheckedChange={(v) => update.mutate({ id: c.id, data: { isPublished: v } }, { onSuccess: inv })} data-testid={`switch-cat-publish-${c.id}`} />
             <Button size="icon" variant="ghost" onClick={() => setEdit(c)}><Pencil className="h-4 w-4" /></Button>
@@ -169,13 +170,13 @@ function Products() {
     if (!d || !d.name || !d.categoryId) { toast({ title: "Name and category required", variant: "destructive" }); return; }
     const { id, ...rest } = d;
     const body: MenuItemInput = { ...rest, slug: rest.slug || slugify(rest.name), basePrice: Number(rest.basePrice), compareAtPrice: rest.compareAtPrice ? Number(rest.compareAtPrice) : null, imageUrl: rest.imageUrl || null, variants: rest.variants.map((v, i) => ({ ...v, price: Number(v.price), sortOrder: i })) };
-    const opts = { onSuccess: () => { inv(); setD(null); toast({ title: "Product saved" }); }, onError: (e: unknown) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }) };
+    const opts = { onSuccess: () => { inv(); setD(null); toast({ title: "Dish saved" }); }, onError: (e: unknown) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }) };
     if (id) update.mutate({ id, data: body }, opts); else create.mutate({ data: body }, opts);
   }
   const catName = (id: number) => cats?.find((c) => c.id === id)?.name ?? "";
 
   return (
-    <Panel title="Products" action={<Button size="sm" onClick={openNew} data-testid="button-new-product"><Plus className="h-4 w-4 mr-1" />Product</Button>}>
+    <Panel title="Dishes" action={<Button size="sm" onClick={openNew} data-testid="button-new-product"><Plus className="h-4 w-4 mr-1" />New dish</Button>}>
       <div className="p-3 flex gap-2 border-b">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-9 w-56" />
         <select value={cat ?? ""} onChange={(e) => setCat(e.target.value ? Number(e.target.value) : undefined)} className="h-9 rounded-md border bg-card px-2 text-sm"><option value="">All categories</option>{cats?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
@@ -187,7 +188,7 @@ function Products() {
             {isLoading && <tr><td colSpan={6}><Skeleton className="h-32 m-3" /></td></tr>}
             {data?.map((m) => (
               <tr key={m.id} data-testid={`row-product-${m.id}`}>
-                <td className="px-4 py-2"><div className="flex items-center gap-3"><img src={img(m.imageUrl)} alt="" className="h-10 w-10 rounded object-cover" /><div><p className="font-medium">{m.name}</p><p className="text-[11px] text-muted-foreground">{m.kitchenStation} · {m.variants.length} variants · {m.addonGroupIds.length} add-on groups</p></div></div></td>
+                <td className="px-4 py-2"><div className="flex items-center gap-3"><DishImage url={m.imageUrl} name={m.name} className="h-10 w-10 shrink-0 rounded" /><div><p className="font-medium">{m.name}</p><p className="text-[11px] text-muted-foreground">{m.kitchenStation} · {m.variants.length} variants · {m.addonGroupIds.length} add-on groups</p></div></div></td>
                 <td className="text-xs">{catName(m.categoryId)}</td>
                 <td className="tabular-nums">{m.variants.length ? m.variants.map((v) => `${v.name} ${pkr(v.price)}`).join(" / ") : pkr(m.basePrice)}</td>
                 <td><div className="flex gap-1">{m.isFeatured && <span className="text-[10px] rounded bg-accent/40 px-1.5">Featured</span>}{m.isPopular && <span className="text-[10px] rounded bg-secondary px-1.5">Popular</span>}{m.isNew && <span className="text-[10px] rounded bg-primary/15 text-primary px-1.5">New</span>}</div></td>
@@ -195,19 +196,19 @@ function Products() {
                 <td className="pr-3 whitespace-nowrap"><Button size="icon" variant="ghost" onClick={() => openEdit(m)} data-testid={`button-edit-product-${m.id}`}><Pencil className="h-4 w-4" /></Button><Button size="icon" variant="ghost" className="text-destructive" onClick={() => confirm(`Delete ${m.name}?`) && del.mutate({ id: m.id }, { onSuccess: inv })}><Trash2 className="h-4 w-4" /></Button></td>
               </tr>
             ))}
-            {data?.length === 0 && <tr><td colSpan={6} className="p-10 text-center text-muted-foreground">No products yet.</td></tr>}
+            {data?.length === 0 && <tr><td colSpan={6} className="p-10 text-center text-muted-foreground">No dishes found.</td></tr>}
           </tbody>
         </table>
       </div>
       <Dialog open={!!d} onOpenChange={(v) => !v && setD(null)}>
         <DialogContent className="bg-card max-w-3xl max-h-[92dvh] overflow-y-auto">
-          <DialogTitle>{d?.id ? "Edit product" : "New product"}</DialogTitle>
+          <DialogTitle>{d?.id ? "Edit dish" : "New dish"}</DialogTitle>
           {d && <div className="space-y-5">
             <div className="grid sm:grid-cols-2 gap-3">
               <div><Label>Name</Label><Input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value, slug: d.id ? d.slug : slugify(e.target.value) })} data-testid="input-product-name" /></div>
               <div><Label>Category</Label><select value={d.categoryId} onChange={(e) => setD({ ...d, categoryId: Number(e.target.value) })} className="h-10 w-full rounded-md border bg-card px-2 text-sm">{cats?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-              <div><Label>Base price (Rs.)</Label><Input type="number" value={d.basePrice} onChange={(e) => setD({ ...d, basePrice: Number(e.target.value) })} data-testid="input-product-price" /></div>
-              <div><Label>Compare-at price</Label><Input type="number" value={d.compareAtPrice ?? ""} onChange={(e) => setD({ ...d, compareAtPrice: e.target.value ? Number(e.target.value) : null })} /></div>
+              <div><Label>Price (Rs.)</Label><Input type="number" value={d.basePrice} onChange={(e) => setD({ ...d, basePrice: Number(e.target.value) })} data-testid="input-product-price" /></div>
+              <div><Label>Old price, shown crossed out</Label><Input type="number" value={d.compareAtPrice ?? ""} onChange={(e) => setD({ ...d, compareAtPrice: e.target.value ? Number(e.target.value) : null })} /></div>
               <div><Label>Kitchen station</Label><select value={d.kitchenStation} onChange={(e) => setD({ ...d, kitchenStation: e.target.value })} className="h-10 w-full rounded-md border bg-card px-2 text-sm">{STATIONS.map((s) => <option key={s}>{s}</option>)}</select></div>
               <div><Label>Prep time (min)</Label><Input type="number" value={d.prepTimeMinutes ?? 15} onChange={(e) => setD({ ...d, prepTimeMinutes: Number(e.target.value) })} /></div>
               <div className="sm:col-span-2"><Label>Description</Label><Textarea value={d.description ?? ""} onChange={(e) => setD({ ...d, description: e.target.value })} /></div>
@@ -219,7 +220,7 @@ function Products() {
               {(["isPublished", "isFeatured", "isPopular", "isNew"] as const).map((k) => <label key={k} className="flex items-center gap-2"><Switch checked={!!d[k]} onCheckedChange={(v) => setD({ ...d, [k]: v })} />{k.replace("is", "")}</label>)}
             </div>
             <div>
-              <div className="flex items-center justify-between"><Label>Variants (e.g. Full / Half)</Label><Button size="sm" variant="outline" onClick={() => setD({ ...d, variants: [...d.variants, { name: "", price: 0, isAvailable: true }] })} data-testid="button-add-variant"><Plus className="h-3.5 w-3.5 mr-1" />Variant</Button></div>
+              <div className="flex items-center justify-between"><Label>Sizes (e.g. Full / Half)</Label><Button size="sm" variant="outline" onClick={() => setD({ ...d, variants: [...d.variants, { name: "", price: 0, isAvailable: true }] })} data-testid="button-add-variant"><Plus className="h-3.5 w-3.5 mr-1" />Variant</Button></div>
               <div className="mt-2 space-y-2">{d.variants.map((v, i) => (
                 <div key={i} className="flex gap-2 items-center">
                   <Input value={v.name} placeholder="Full" onChange={(e) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
@@ -383,13 +384,13 @@ function Subcategories() {
 
 export default function MenuCMS() {
   return (
-    <AdminLayout title="Menu CMS">
+    <AdminLayout title="Menu">
       <Tabs defaultValue="products">
         <TabsList className="mb-4 bg-card border flex-wrap h-auto">
-          <TabsTrigger value="products">Menu Items & Variants</TabsTrigger>
+          <TabsTrigger value="products">Dishes</TabsTrigger>
           <TabsTrigger value="categories">Categories</TabsTrigger>
           <TabsTrigger value="subcategories">Subcategories</TabsTrigger>
-          <TabsTrigger value="addons">Modifiers & Add-on Groups</TabsTrigger>
+          <TabsTrigger value="addons">Extras and choices</TabsTrigger>
         </TabsList>
         <TabsContent value="products"><Products /></TabsContent>
         <TabsContent value="categories"><Categories /></TabsContent>

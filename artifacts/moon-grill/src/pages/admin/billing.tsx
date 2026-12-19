@@ -86,7 +86,7 @@ export default function BillingPage() {
   const summary = data?.summary;
 
   return (
-    <AdminLayout title="Order Billing & Receipts" requiredPermission="orders.view">
+    <AdminLayout title="Bills" requiredPermission="orders.view">
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="rounded-xl border bg-card p-4">

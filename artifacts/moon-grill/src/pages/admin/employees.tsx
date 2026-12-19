@@ -193,7 +193,7 @@ export default function EmployeesPage() {
 
   return (
     <AdminLayout
-      title="Employees, Attendance & Payroll"
+      title="Staff and salaries"
       requiredPermission="employees.manage"
       actions={
         <div className="flex flex-wrap gap-2">

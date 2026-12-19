@@ -70,6 +70,9 @@ export function label(s: string): string {
   return STATUS_LABEL[s] ?? PAYMENT_LABEL[s] ?? TYPE_LABEL[s] ?? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/** Drinks and sides staff add to almost every order. Whole words, so "steak" is not "tea". */
+export const QUICK_EXTRA = /\b(cola|coke|pepsi|sprite|7up|cold drinks?|water|raita|salad|roti|naan|tea|lassi|fries)\b/i;
+
 export function uid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;

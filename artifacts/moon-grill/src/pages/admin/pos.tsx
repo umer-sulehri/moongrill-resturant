@@ -14,9 +14,10 @@ import { ItemCustomizer, type CustomizedLine } from "@/components/item-customize
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
-import { img, pkr, uid, errMsg, METHOD_LABEL } from "@/lib/format";
+import { pkr, uid, errMsg, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { DishImage } from "@/components/dish-image";
 
 type Line = CustomizedLine & { key: string };
 
@@ -35,7 +36,7 @@ export default function POS() {
   const { data: tables = [] } = useListTables(tp, { query: { enabled: !!scope, queryKey: getListTablesQueryKey(tp) } });
   const op = { branchId };
   const { data: openOrders = [] } = useListOrders(op, { query: { enabled: !!scope, queryKey: getListOrdersQueryKey(op) } });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("sv-SE");
   const rp = { branchId, date: today };
   const { data: todayReservations = [] } = useListReservations(rp, {
     query: { enabled: !!scope, queryKey: getListReservationsQueryKey(rp), refetchInterval: 20000 },
@@ -47,7 +48,10 @@ export default function POS() {
   const bookedTableInfo = useMemo(() => {
     const map = new Map<string, { guest: string; timeSlot: string }>();
     for (const r of todayReservations) {
-      if ((r.status === "pending" || r.status === "confirmed") && r.tableName) {
+      // A table is only held from 2 hours before the booking until 2 hours after it.
+      const [h, m] = r.timeSlot.split(":").map(Number);
+      const gap = Math.abs(h * 60 + m - (new Date().getHours() * 60 + new Date().getMinutes()));
+      if ((r.status === "pending" || r.status === "confirmed") && r.tableName && !(gap >= 120)) {
         map.set(r.tableName, { guest: r.customerName, timeSlot: r.timeSlot });
       }
     }
@@ -95,8 +99,7 @@ export default function POS() {
   // Quick Extras & Cold Drinks pulled from the live branch menu (Drinks, Beverages, Cold Drinks, Raita, Salad, Naan, Sides)
   const quickExtras = useMemo(() => {
     const all = data?.items ?? [];
-    const extraKeywords = /(drink|cola|pepsi|sprite|7up|water|mint|raita|salad|naan|roti|chai|tea|lassi|shake|fries|extra|sauce|kulfi|juice)/i;
-    return all.filter((i) => i.isAvailable && extraKeywords.test(i.name)).slice(0, 10);
+    return all.filter((i) => i.isAvailable && QUICK_EXTRA.test(i.name)).slice(0, 10);
   }, [data]);
 
   const categoriesWithCount = useMemo(() => {
@@ -241,10 +244,16 @@ export default function POS() {
     );
   }
 
-  const pays: OrderCreateInputPaymentMethod[] = ["cash_at_restaurant", "cod", "bank_transfer", "qr_payment"];
+  const pc = data?.branch.paymentConfig;
+  const pays: OrderCreateInputPaymentMethod[] = [
+    ...(type === "delivery" ? (["cod"] as const) : (["cash_at_restaurant"] as const)),
+    ...(pc?.bankTransferEnabled ? (["bank_transfer"] as const) : []),
+    ...(pc?.qrPaymentEnabled ? (["qr_payment"] as const) : []),
+  ];
+  if (!pays.includes(pay)) setPay(pays[0]);
 
   return (
-    <AdminLayout title="POS Terminal" requireBranch>
+    <AdminLayout title="Take an order" requireBranch>
       <div className="grid xl:grid-cols-[1fr_400px] gap-5 h-full">
         {/* LEFT: Clean Category-First Menu & Quick Extras */}
         <div className="min-w-0 space-y-4">
@@ -264,10 +273,10 @@ export default function POS() {
           {/* Step-by-step POS Progress Strip */}
           <div className="grid grid-cols-4 gap-2 bg-card border rounded-xl p-2 text-[11px]">
             {[
-              { n: 1, label: "Service & Table", done: type !== "dine_in" || Boolean(table) || Boolean(appendOrderId) },
+              { n: 1, label: "Table or takeaway", done: type !== "dine_in" || Boolean(table) || Boolean(appendOrderId) },
               { n: 2, label: "Category", done: cat !== null || Boolean(q.trim()) },
-              { n: 3, label: "Item & Options", done: lines.length > 0 },
-              { n: 4, label: "Review & Send", done: false },
+              { n: 3, label: "Dishes", done: lines.length > 0 },
+              { n: 4, label: "Send", done: false },
             ].map((s) => (
               <div
                 key={s.n}
@@ -312,14 +321,14 @@ export default function POS() {
               )}
               <div>
                 <p className="text-xs font-bold text-primary uppercase tracking-wider">
-                  {q.trim() ? "Search Results" : cat === null ? "Step 1 · Select a Category" : `Step 2 · ${activeCategory?.name}`}
+                  {q.trim() ? "Search Results" : cat === null ? "Pick a category" : activeCategory?.name}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {q.trim()
                     ? `Showing matches for "${q}"`
                     : cat === null
-                      ? "Choose a category below to browse dishes cleanly"
-                      : "Tap any dish to add it, or choose add-ons & portions"}
+                      ? "Then tap the dishes"
+                      : "Tap a dish to add it"}
                 </p>
               </div>
             </div>
@@ -347,7 +356,7 @@ export default function POS() {
                   className="group rounded-xl border bg-card overflow-hidden text-left hover:border-primary hover:shadow-md transition-all"
                 >
                   <div className="relative h-24 w-full bg-muted overflow-hidden">
-                    <img src={img(c.imageUrl)} alt={c.name} className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    <DishImage url={c.imageUrl} name={c.name} className="h-full w-full group-hover:scale-105 transition-transform duration-300" />
                     <span className="absolute bottom-2 right-2 rounded-full bg-black/70 text-white px-2 py-0.5 text-[10px] font-semibold">
                       {c.count} items
                     </span>
@@ -384,7 +393,7 @@ export default function POS() {
               {/* Subcategory Pills */}
               {activeSubcategories.length > 0 && !q.trim() && (
                 <div className="flex flex-wrap items-center gap-1.5 bg-card border rounded-xl p-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground px-2">Subcategory:</span>
+                  <span className="text-[11px] font-semibold text-muted-foreground px-2">Show:</span>
                   <button
                     onClick={() => setSubcat(null)}
                     className={cn(
@@ -424,10 +433,10 @@ export default function POS() {
                         className="rounded-xl border bg-card overflow-hidden text-left active:scale-[0.98] transition-all hover:border-primary hover:shadow-sm disabled:opacity-45 disabled:cursor-not-allowed flex flex-col"
                       >
                         <div className="relative h-24 w-full bg-muted">
-                          <img src={img(it.imageUrl)} alt={it.name} className="h-full w-full object-cover" />
+                          <DishImage url={it.imageUrl} name={it.name} hint={it.categoryName} className="h-full w-full" />
                           {hasExtras && (
                             <span className="absolute top-1.5 right-1.5 rounded-full bg-white/95 text-primary border border-primary/30 px-2 py-0.5 text-[10px] font-bold">
-                              + Add-ons
+                              Choose size
                             </span>
                           )}
                         </div>
@@ -455,8 +464,8 @@ export default function POS() {
             <div className="rounded-xl border bg-card p-3.5">
               <div className="flex items-center gap-1.5 mb-2.5">
                 <Sparkles className="h-4 w-4 text-primary" />
-                <p className="text-xs font-bold uppercase tracking-wider text-foreground">Quick Cold Drinks &amp; Extra Add-Ons</p>
-                <span className="text-[11px] text-muted-foreground ml-1">(1-tap add to ticket)</span>
+                <p className="text-xs font-bold uppercase tracking-wider text-foreground">Drinks and extras</p>
+                <span className="text-[11px] text-muted-foreground ml-1">one tap to add</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {quickExtras.map((ex) => (
@@ -496,7 +505,7 @@ export default function POS() {
             {activeOrders.length > 0 && (
               <div className="space-y-1.5">
                 <label className="text-[11px] font-bold text-muted-foreground block">
-                  New Ticket or Add to Existing Order
+                  New order, or add to one that is open
                 </label>
                 <select
                   value={appendOrderId}
@@ -528,7 +537,7 @@ export default function POS() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-bold text-muted-foreground">
-                    {type === "pickup" ? "Attach Take Away to Table (Optional)" : "Select Table (Booked Tables Blocked)"}
+                    {type === "pickup" ? "Table (optional)" : "Table"}
                   </label>
                   <span className="text-[10px] text-rose-700 font-semibold">Red = Booked</span>
                 </div>
@@ -641,7 +650,7 @@ export default function POS() {
               <span>Subtotal</span>
               <span className="tabular-nums font-mono text-primary">{pkr(sub)}</span>
             </div>
-            <p className="text-[11px] text-muted-foreground -mt-1">Tax and service applied automatically.</p>
+            <p className="text-[11px] text-muted-foreground -mt-1">Tax, service and delivery are added when you send it.</p>
             <Button
               className="w-full h-11 text-sm font-bold"
               disabled={!lines.length || isBlockedByBookedTable || create.isPending || appendMut.isPending}
@@ -656,7 +665,7 @@ export default function POS() {
                     ? packAsTakeAway
                       ? "Add Take Away Parcel to Order"
                       : "Add Items to Existing Order"
-                    : "Charge & Send to Kitchen"}
+                    : "Send to kitchen"}
             </Button>
           </div>
         </aside>

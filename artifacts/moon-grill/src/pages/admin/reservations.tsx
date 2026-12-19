@@ -202,7 +202,7 @@ export default function AdminReservations() {
 
   return (
     <AdminLayout
-      title="Floors, Tables & Bookings"
+      title="Tables and bookings"
       requireBranch
       requiredPermission="reservations.manage"
       actions={

@@ -4,11 +4,13 @@ import { useListBranches } from "@workspace/api-client-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
 import { erpApi, type RoleRecord } from "@/lib/erp-api";
+import { useStaff } from "@/lib/staff";
 import { useToast } from "@/hooks/use-toast";
 import { ShieldCheck, Plus, Trash2, Check, UserCheck, X } from "lucide-react";
 
 export default function RolesPage() {
   const { activeRoleSlug, setActiveRoleSlug } = useAdminScope();
+  const { isSuperAdmin } = useStaff();
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -18,6 +20,8 @@ export default function RolesPage() {
   });
 
   const roles = data?.roles ?? [];
+  // Only the Super Admin can give someone the Owner or Super Admin job.
+  const canGive = (r: RoleRecord) => isSuperAdmin || !["super-admin", "owner"].includes(r.slug);
   const allPermissions = data?.allPermissions ?? [];
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -141,28 +145,28 @@ export default function RolesPage() {
 
   return (
     <AdminLayout
-      title="Roles & Custom Permissions"
+      title="Staff logins"
       requiredPermission="roles.manage"
-      actions={
+      actions={isSuperAdmin &&
         <button
           onClick={() => setShowCreate(true)}
           className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3.5 py-2 text-xs font-medium"
         >
-          <Plus className="h-3.5 w-3.5" /> Create Custom Role
+          <Plus className="h-3.5 w-3.5" /> New job type
         </button>
       }
     >
       <div className="mb-5 rounded-xl border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-primary" /> Full Admin Role Control
+            <ShieldCheck className="h-4 w-4 text-primary" /> What each job can open
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Create any custom role, assign or override any permission beyond defaults, and switch into any role from the sidebar or below to preview exact dashboard access.
+            Tap a job to see its pages. "See as this job" shows you exactly what that person sees.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Currently viewing as:</span>
+          <span className="text-muted-foreground">Showing as:</span>
           <span className="rounded-full bg-primary/10 text-primary px-3 py-1 font-semibold">
             {roles.find((r) => r.slug === activeRoleSlug)?.name ?? "Super Admin"}
           </span>
@@ -208,16 +212,16 @@ export default function RolesPage() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setActiveRoleSlug(r.slug);
-                        toast({ title: `Switched active role to ${r.name}` });
+                        toast({ title: `Now showing what a ${r.name} sees` });
                       }}
                       className={`inline-flex items-center gap-1 text-[11px] font-medium ${
                         isActive ? "text-emerald-700" : "text-primary hover:underline"
                       }`}
                     >
                       <UserCheck className="h-3.5 w-3.5" />
-                      {isActive ? "Active in Sidebar" : "Switch to this Role"}
+                      {isActive ? "Showing now" : "See as this job"}
                     </button>
-                    {!r.isSystem && (
+                    {isSuperAdmin && !r.isSystem && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -241,7 +245,7 @@ export default function RolesPage() {
             <Panel
               className="lg:col-span-8"
               title={`Permissions for ${selectedRole.name}`}
-              action={
+              action={isSuperAdmin &&
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setDraftPerms(allPermissions.map((p) => p.key))}
@@ -271,6 +275,7 @@ export default function RolesPage() {
                     <label className="block mb-1 font-medium">Role Name</label>
                     <input
                       value={draftName}
+                      disabled={!isSuperAdmin}
                       onChange={(e) => setDraftName(e.target.value)}
                       className="w-full rounded-lg border px-3 py-2 bg-background"
                     />
@@ -279,6 +284,7 @@ export default function RolesPage() {
                     <label className="block mb-1 font-medium">Description</label>
                     <input
                       value={draftDesc}
+                      disabled={!isSuperAdmin}
                       onChange={(e) => setDraftDesc(e.target.value)}
                       className="w-full rounded-lg border px-3 py-2 bg-background"
                     />
@@ -297,6 +303,7 @@ export default function RolesPage() {
                           return (
                             <label key={p.key} className="flex items-start gap-2.5 cursor-pointer text-xs">
                               <input
+                                disabled={!isSuperAdmin}
                                 type="checkbox"
                                 checked={checked}
                                 onChange={() => toggleDraftPerm(p.key)}
@@ -339,8 +346,8 @@ export default function RolesPage() {
                 <th className="px-4 py-3">Username</th>
                 <th className="px-4 py-3">Staff Name</th>
                 <th className="px-4 py-3">Branch Access</th>
-                <th className="px-4 py-3">Assigned Role</th>
-                <th className="px-4 py-3">Access Scope</th>
+                <th className="px-4 py-3">Job</th>
+                <th className="px-4 py-3">Can open</th>
                 <th className="px-4 py-3 text-right">Password</th>
               </tr>
             </thead>
@@ -362,10 +369,11 @@ export default function RolesPage() {
                   <td className="px-4 py-3">
                     <select
                       value={u.roleId}
+                      disabled={!isSuperAdmin && ["super-admin", "owner"].includes(u.roleSlug)}
                       onChange={(e) => updateStaffUser.mutate({ id: u.id, roleId: Number(e.target.value) })}
                       className="rounded-md border bg-background px-2 py-1 text-xs"
                     >
-                      {roles.map((r) => (
+                      {roles.filter((r) => canGive(r) || r.id === u.roleId).map((r) => (
                         <option key={r.id} value={r.id}>{r.name}</option>
                       ))}
                     </select>
@@ -373,11 +381,11 @@ export default function RolesPage() {
                   <td className="px-4 py-3">
                     {u.roleSlug === "super-admin" || u.roleSlug === "owner" ? (
                       <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[11px] font-medium">
-                        Full Control + Switch Any Role
+                        Everything
                       </span>
                     ) : (
                       <span className="rounded-full bg-muted text-muted-foreground px-2.5 py-0.5 text-[11px]">
-                        Own Role Modules Only
+                        Own pages only
                       </span>
                     )}
                   </td>
@@ -408,10 +416,10 @@ export default function RolesPage() {
             <div className="space-y-3 text-xs">
               <input placeholder="Username (e.g. nightmanager) *" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               <input placeholder="Full Name *" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <input type="password" placeholder="Password (min 4 chars) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+              <input type="password" placeholder="Password (at least 8 letters or numbers) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               <select value={newUser.roleId} onChange={(e) => setNewUser({ ...newUser, roleId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="">Assign Role *</option>
-                {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {roles.filter(canGive).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               {authData?.user?.canAccessAllBranches && (
                 <select value={newUser.branchId} onChange={(e) => setNewUser({ ...newUser, branchId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
@@ -422,7 +430,7 @@ export default function RolesPage() {
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowCreateUser(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button disabled={!newUser.username || !newUser.fullName || newUser.password.length < 4 || !newUser.roleId} onClick={() => createStaffUser.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
+              <button disabled={!newUser.username || !newUser.fullName || newUser.password.length < 8 || !newUser.roleId} onClick={() => createStaffUser.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
                 Create Account
               </button>
             </div>
@@ -438,10 +446,10 @@ export default function RolesPage() {
               <h3 className="font-display text-2xl">Reset Password — @{resetPwdUser.username}</h3>
               <button onClick={() => setResetPwdUser(null)}><X className="h-5 w-5" /></button>
             </div>
-            <input type="password" placeholder="New password (min 4 chars)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs bg-background" />
+            <input type="password" placeholder="New password (at least 8 letters or numbers)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs bg-background" />
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setResetPwdUser(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button disabled={newPassword.length < 4} onClick={() => updateStaffUser.mutate({ id: resetPwdUser.id, password: newPassword })} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
+              <button disabled={newPassword.length < 8} onClick={() => updateStaffUser.mutate({ id: resetPwdUser.id, password: newPassword })} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
                 Update Password
               </button>
             </div>
@@ -449,12 +457,12 @@ export default function RolesPage() {
         </div>
       )}
 
-      {/* Create Custom Role Modal */}
+      {/* New job type Modal */}
       {showCreate && (
         <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
           <div className="bg-card rounded-2xl border max-w-2xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-2xl">Create Custom Role</h3>
+              <h3 className="font-display text-2xl">New job type</h3>
               <button onClick={() => setShowCreate(false)}><X className="h-5 w-5" /></button>
             </div>
             <div className="space-y-4 text-xs">

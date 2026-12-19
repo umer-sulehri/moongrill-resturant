@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   useListOrders, getListOrdersQueryKey, useGetOrder, getGetOrderQueryKey, useUpdateOrderStatus, useVerifyOrderPayment,
   getGetAdminDashboardQueryKey, useGetBranchMenu, getGetBranchMenuQueryKey, useCreateOrder,
-  type Order, type OrderStatusUpdateStatus, type OrderPaymentUpdatePaymentStatus,
+  type CustomerMenuItem, type Order, type OrderStatusUpdateStatus, type OrderPaymentUpdatePaymentStatus,
 } from "@workspace/api-client-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -14,14 +14,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Search, Printer, ExternalLink, Check, X, RotateCcw, ArrowRight, Plus, Minus, ShoppingBag } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
+import { ItemCustomizer } from "@/components/item-customizer";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
-import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
 const NEXT: Record<string, OrderStatusUpdateStatus | null> = { pending: "accepted", accepted: "preparing", preparing: "ready", ready: "completed", dispatched: "completed", completed: null, cancelled: null };
 const sel = "h-9 rounded-md border bg-card px-2 text-sm";
+
+type Picked = { key: string; menuItemId: number; name: string; price: number; variantId: number | null; addonOptionIds: number[]; quantity: number; note: string };
 
 function AddItemsModal({
   order,
@@ -43,7 +46,8 @@ function AddItemsModal({
   const [mode, setMode] = useState<"dine_in" | "takeaway_same_bill" | "takeaway_separate">(initialMode);
   const [selectedCat, setSelectedCat] = useState<number | null>(null);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Array<{ menuItemId: number; name: string; price: number; variantId?: number | null; quantity: number; note: string }>>([]);
+  const [selected, setSelected] = useState<Picked[]>([]);
+  const [choosing, setChoosing] = useState<CustomerMenuItem | null>(null);
 
   const addMut = useMutation({
     mutationFn: () =>
@@ -51,7 +55,8 @@ function AddItemsModal({
         asTakeAway: mode === "takeaway_same_bill",
         items: selected.map((s) => ({
           menuItemId: s.menuItemId,
-          variantId: s.variantId ?? null,
+          variantId: s.variantId,
+          addonOptionIds: s.addonOptionIds,
           quantity: s.quantity,
           specialInstructions: s.note || null,
           isTakeAway: mode === "takeaway_same_bill",
@@ -85,8 +90,8 @@ function AddItemsModal({
             customerNotes: `Attached Take Away parcel for Table ${order.tableNumber ?? "N/A"} (Order ${order.orderNumber})`,
             items: selected.map((s) => ({
               menuItemId: s.menuItemId,
-              variantId: s.variantId ?? null,
-              addonOptionIds: [],
+              variantId: s.variantId,
+              addonOptionIds: s.addonOptionIds,
               quantity: s.quantity,
               specialInstructions: s.note ? `[TAKE AWAY PARCEL] ${s.note}` : "[TAKE AWAY PARCEL]",
             })),
@@ -119,16 +124,20 @@ function AddItemsModal({
         : selectedCat !== null && it.categoryId === selectedCat),
   );
   const quickDrinkExtras = (menu?.items ?? [])
-    .filter((it) => it.isAvailable && /(drink|cola|pepsi|sprite|7up|water|mint|raita|salad|naan|roti|chai|tea|lassi|fries|sauce)/i.test(it.name))
+    .filter((it) => it.isAvailable && QUICK_EXTRA.test(it.name))
     .slice(0, 6);
-  const toggleItem = (it: { id: number; name: string; price: number; variants: Array<{ id: number; price: number }> }) => {
-    const v = it.variants[0];
-    const price = v?.price ?? it.price;
+  const pick = (line: Omit<Picked, "key">) =>
     setSelected((prev) => {
-      const existing = prev.find((x) => x.menuItemId === it.id);
-      if (existing) return prev.map((x) => (x.menuItemId === it.id ? { ...x, quantity: x.quantity + 1 } : x));
-      return [...prev, { menuItemId: it.id, name: it.name, price, variantId: v?.id ?? null, quantity: 1, note: "" }];
+      const key = [line.menuItemId, line.variantId, line.addonOptionIds.join("-"), line.note].join("/");
+      return prev.some((x) => x.key === key)
+        ? prev.map((x) => (x.key === key ? { ...x, quantity: x.quantity + line.quantity } : x))
+        : [...prev, { ...line, key }];
     });
+  // Dishes with sizes or choices open the chooser, so the right size and price go on the bill.
+  const toggleItem = (it: CustomerMenuItem) => {
+    if (it.variants.length > 1 || it.addonGroups.length > 0) return setChoosing(it);
+    const v = it.variants[0];
+    pick({ menuItemId: it.id, name: it.name, price: v?.price ?? it.price, variantId: v?.id ?? null, addonOptionIds: [], quantity: 1, note: "" });
   };
   const addedTotal = selected.reduce((s, x) => s + x.price * x.quantity, 0);
 
@@ -136,7 +145,7 @@ function AddItemsModal({
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="bg-card max-w-2xl max-h-[90dvh] flex flex-col">
         <DialogTitle>
-          Add Items / Attach Take Away — {order.orderNumber}
+          Add dishes to {order.orderNumber}
           {order.tableNumber ? ` (Table ${order.tableNumber})` : ""}
         </DialogTitle>
 
@@ -209,7 +218,7 @@ function AddItemsModal({
                     onClick={() => setSelectedCat(null)}
                     className="text-xs font-semibold text-primary hover:underline px-1 pb-1 block"
                   >
-                    ← Back to Categories
+                    ← All categories
                   </button>
                 )}
                 {filteredMenu.map((it) => (
@@ -220,7 +229,7 @@ function AddItemsModal({
                     className="w-full flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left text-xs hover:border-primary transition-colors"
                   >
                     <span className="font-medium truncate">{it.name}</span>
-                    <span className="font-mono font-semibold text-primary shrink-0">{pkr(it.variants[0]?.price ?? it.price)} +</span>
+                    <span className="font-mono font-semibold text-primary shrink-0">{it.variants.length > 1 ? "from " : ""}{pkr(it.variants.length ? Math.min(...it.variants.map((v) => v.price)) : it.price)} +</span>
                   </button>
                 ))}
               </div>
@@ -249,11 +258,11 @@ function AddItemsModal({
               Items to Add ({selected.reduce((s, x) => s + x.quantity, 0)})
             </p>
             {selected.length === 0 ? (
-              <p className="text-xs text-muted-foreground my-auto text-center">Click dishes on the left to add them.</p>
+              <p className="text-xs text-muted-foreground my-auto text-center">Tap a dish to add it.</p>
             ) : (
               <div className="space-y-2 flex-1">
                 {selected.map((s) => (
-                  <div key={s.menuItemId} className="rounded-lg border bg-card p-2 text-xs space-y-1.5">
+                  <div key={s.key} className="rounded-lg border bg-card p-2 text-xs space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium truncate">{s.name}</span>
                       <div className="flex items-center gap-1 shrink-0">
@@ -262,7 +271,7 @@ function AddItemsModal({
                           onClick={() =>
                             setSelected((prev) =>
                               prev
-                                .map((x) => (x.menuItemId === s.menuItemId ? { ...x, quantity: x.quantity - 1 } : x))
+                                .map((x) => (x.key === s.key ? { ...x, quantity: x.quantity - 1 } : x))
                                 .filter((x) => x.quantity > 0),
                             )
                           }
@@ -275,7 +284,7 @@ function AddItemsModal({
                           type="button"
                           onClick={() =>
                             setSelected((prev) =>
-                              prev.map((x) => (x.menuItemId === s.menuItemId ? { ...x, quantity: x.quantity + 1 } : x)),
+                              prev.map((x) => (x.key === s.key ? { ...x, quantity: x.quantity + 1 } : x)),
                             )
                           }
                           className="h-6 w-6 rounded border grid place-items-center"
@@ -288,7 +297,7 @@ function AddItemsModal({
                       value={s.note}
                       onChange={(e) =>
                         setSelected((prev) =>
-                          prev.map((x) => (x.menuItemId === s.menuItemId ? { ...x, note: e.target.value } : x)),
+                          prev.map((x) => (x.key === s.key ? { ...x, note: e.target.value } : x)),
                         )
                       }
                       placeholder="Kitchen note (e.g. less spicy, extra raita)"
@@ -323,6 +332,10 @@ function AddItemsModal({
           </div>
         </div>
       </DialogContent>
+      <ItemCustomizer compact item={choosing} open={!!choosing} onOpenChange={(v) => !v && setChoosing(null)} onAdd={(l) => pick({
+        menuItemId: l.menuItemId, name: [l.name, l.variantName, ...l.addonLabels].filter(Boolean).join(" · "), price: l.unitPrice,
+        variantId: l.variantId ?? null, addonOptionIds: l.addonOptionIds, quantity: l.quantity, note: l.specialInstructions ?? "",
+      })} />
     </Dialog>
   );
 }
@@ -380,13 +393,13 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   {o.status === "pending" && <Button size="sm" variant="destructive" onClick={() => setStatus("cancelled")} data-testid="button-reject"><X className="h-4 w-4 mr-1" />Reject</Button>}
                   {o.status !== "pending" && NEXT[o.status] && <Button size="sm" onClick={() => setStatus(NEXT[o.status]!)} data-testid="button-advance">Mark {label(NEXT[o.status]!)} <ArrowRight className="h-4 w-4 ml-1" /></Button>}
                   {o.orderType === "delivery" && o.status === "ready" && <Button size="sm" variant="outline" onClick={() => setStatus("dispatched")} data-testid="button-dispatch">Dispatch</Button>}
-                  {o.status !== "cancelled" && (
+                  {!["cancelled", "completed"].includes(o.status) && (
                     <>
                       <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-primary/10" onClick={() => setAddModalMode("dine_in")} data-testid="button-add-order-items">
                         <Plus className="h-4 w-4 mr-1" /> Add Items
                       </Button>
                       <Button size="sm" variant="outline" className="border-amber-500 text-amber-800 hover:bg-amber-50" onClick={() => setAddModalMode("takeaway_same_bill")} data-testid="button-attach-takeaway">
-                        <ShoppingBag className="h-4 w-4 mr-1" /> Attach Take Away
+                        <ShoppingBag className="h-4 w-4 mr-1" /> Add takeaway
                       </Button>
                     </>
                   )}
@@ -441,7 +454,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                       <span className="absolute top-2 right-2 rounded bg-card/90 px-2 py-1 text-xs flex items-center gap-1"><ExternalLink className="h-3 w-3" />Open</span>
                     </a>
                   ) : <p className="text-xs text-muted-foreground">No receipt uploaded.</p>}
-                  <Textarea placeholder="Verification note" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" />
+                  <Textarea placeholder="Note about the payment (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" />
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setPay("verified")} disabled={pay.isPending} data-testid="button-verify-pay"><Check className="h-4 w-4 mr-1" />Verify</Button>
                     <Button size="sm" variant="outline" onClick={() => setPay("pending_verification")} disabled={pay.isPending}>Mark pending</Button>

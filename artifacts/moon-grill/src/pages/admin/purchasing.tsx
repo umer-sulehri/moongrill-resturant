@@ -116,7 +116,7 @@ export default function PurchasingPage() {
 
   return (
     <AdminLayout
-      title="Suppliers & Purchasing"
+      title="Suppliers and buying"
       requiredPermission="purchasing.manage"
       actions={
         <div className="flex gap-2">

@@ -7,27 +7,39 @@ import { Banknote, ShoppingBag, Flame, ShieldAlert, CalendarDays, Receipt } from
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { useAdminScope } from "@/lib/store";
+import { useStaff } from "@/lib/staff";
+import { NAV } from "@/lib/admin-nav";
 import { pkr, label } from "@/lib/format";
 
 const COLORS = ["hsl(16 70% 45%)", "hsl(39 78% 50%)", "hsl(150 30% 36%)", "hsl(22 30% 28%)", "hsl(200 30% 45%)", "hsl(0 60% 55%)", "hsl(270 25% 50%)"];
 
 export default function Dashboard() {
   const { scope } = useAdminScope();
+  const { can } = useStaff();
+  const jobs = NAV.filter((n) => n.href !== "/admin" && can(n.perm, n.orPerm ?? n.perm)).slice(0, 8);
   const params = scope ? { branchId: scope } : {};
   const { data: d, isLoading, isError, refetch } = useGetAdminDashboard(params, { query: { queryKey: getGetAdminDashboardQueryKey(params), refetchInterval: 30000 } });
 
   const kpis = d ? [
-    { l: "Total revenue", v: pkr(d.totalRevenue), i: Banknote, tone: "text-primary" },
+    { l: "Total sales", v: pkr(d.totalRevenue), i: Banknote, tone: "text-primary" },
     { l: "Orders", v: d.totalOrders.toLocaleString(), i: ShoppingBag, tone: "text-foreground" },
-    { l: "Active orders", v: d.activeOrdersCount, i: Flame, tone: "text-orange-700" },
-    { l: "Pending verifications", v: d.pendingVerificationsCount, i: ShieldAlert, tone: "text-amber-700" },
-    { l: "Today's reservations", v: d.todayReservationsCount, i: CalendarDays, tone: "text-emerald-700" },
-    { l: "Avg. order value", v: pkr(d.averageOrderValue), i: Receipt, tone: "text-foreground" },
+    { l: "Orders in progress", v: d.activeOrdersCount, i: Flame, tone: "text-orange-700" },
+    { l: "Payments to check", v: d.pendingVerificationsCount, i: ShieldAlert, tone: "text-amber-700" },
+    { l: "Bookings today", v: d.todayReservationsCount, i: CalendarDays, tone: "text-emerald-700" },
+    { l: "Average order", v: pkr(d.averageOrderValue), i: Receipt, tone: "text-foreground" },
   ] : [];
 
   return (
-    <AdminLayout title="Dashboard" actions={<Button size="sm" variant="outline" onClick={() => refetch()} data-testid="button-refresh">Refresh</Button>}>
-      {isError && <div className="rounded-xl border bg-card p-8 text-center"><p>Dashboard failed to load.</p><Button className="mt-3" onClick={() => refetch()}>Retry</Button></div>}
+    <AdminLayout title="Home" actions={<Button size="sm" variant="outline" onClick={() => refetch()} data-testid="button-refresh">Refresh</Button>}>
+      {isError && <div className="rounded-xl border bg-card p-8 text-center"><p>The numbers did not load.</p><Button className="mt-3" onClick={() => refetch()}>Try again</Button></div>}
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {jobs.map((j) => (
+          <Link key={j.href} href={j.href} data-testid={`job-${j.href.split("/").pop()}`} className="flex items-center gap-3 rounded-xl border-2 bg-card p-4 transition-colors hover:border-primary">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"><j.i className="h-5 w-5" /></span>
+            <span className="min-w-0"><b className="block leading-tight">{j.l}</b><span className="text-xs text-muted-foreground">{j.what}</span></span>
+          </Link>
+        ))}
+      </div>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {isLoading && Array.from({ length: 6 }).map((_, k) => <Skeleton key={k} className="h-24 rounded-xl" />)}
         {kpis.map((k, n) => (
@@ -39,7 +51,7 @@ export default function Dashboard() {
       </div>
       {d && (
         <div className="mt-4 grid xl:grid-cols-3 gap-4">
-          <Panel title="Revenue by branch" className="xl:col-span-2">
+          <Panel title="Sales by branch" className="xl:col-span-2">
             <div className="h-72 p-4">
               <ResponsiveContainer>
                 <BarChart data={d.revenueByBranch}>
@@ -60,7 +72,7 @@ export default function Dashboard() {
             </div>
             <div className="px-5 pb-4 flex flex-wrap gap-2">{d.ordersByStatus.map((s, i) => <span key={s.status} className="text-xs flex items-center gap-1"><span className="h-2 w-2 rounded-full" style={{ background: COLORS[i % COLORS.length] }} />{label(s.status)} {s.count}</span>)}</div>
           </Panel>
-          <Panel title="Service mix">
+          <Panel title="How guests order">
             <div className="p-5 space-y-3">
               {d.ordersByServiceType.map((s) => {
                 const total = d.ordersByServiceType.reduce((a, x) => a + x.count, 0) || 1;
@@ -71,7 +83,7 @@ export default function Dashboard() {
               })}
             </div>
           </Panel>
-          <Panel title="Top-selling dishes">
+          <Panel title="Best sellers">
             <div className="divide-y">{d.topSellingItems.map((t, i) => (
               <div key={t.itemName} className="flex items-center gap-3 px-5 py-2.5"><span className="font-display text-xl text-primary/50 w-6">{i + 1}</span><span className="flex-1 truncate">{t.itemName}</span><span className="text-xs text-muted-foreground">{t.quantitySold} sold</span><span className="text-sm font-medium tabular-nums w-24 text-right">{pkr(t.revenue)}</span></div>
             ))}{!d.topSellingItems.length && <p className="p-5 text-muted-foreground text-sm">No sales yet.</p>}</div>

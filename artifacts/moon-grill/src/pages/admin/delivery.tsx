@@ -107,7 +107,7 @@ export default function DeliveryPage() {
   }, [orders, handoverRiderId]);
 
   return (
-    <AdminLayout title="Delivery Management">
+    <AdminLayout title="Delivery">
       <Tabs defaultValue="dashboard">
         <TabsList className="mb-4 bg-card border flex-wrap h-auto">
           <TabsTrigger value="dashboard">Dashboard</TabsTrigger>

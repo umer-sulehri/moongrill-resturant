@@ -71,7 +71,7 @@ export default function RecipesPage() {
 
   return (
     <AdminLayout
-      title="Recipes & Dish Costing"
+      title="Recipes"
       requiredPermission="recipes.manage"
       actions={
         <button
