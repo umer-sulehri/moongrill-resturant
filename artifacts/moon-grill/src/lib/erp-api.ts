@@ -500,10 +500,14 @@ export const erpApi = {
       body: JSON.stringify({ username, password }),
     }),
   authLogout: () => req<{ loggedOut: boolean }>("/auth/logout", { method: "POST" }),
-  listStaffUsers: () => req<StaffUserRecord[]>("/auth/users"),
-  createStaffUser: (body: { username: string; fullName: string; email?: string | null; password: string; roleId: number; branchId?: number | null }) =>
+  /** Super Admin only: work as another job in one branch, or go back with null. */
+  actAs: (roleId: number | null, branchId?: number | null) =>
+    req<{ ok: boolean }>("/auth/act-as", { method: "POST", body: JSON.stringify({ roleId, branchId }) }),
+  listStaffUsers: (app: "web" | "desktop" = "web") => req<StaffUserRecord[]>(`/auth/users?app=${app}`),
+  getDesktop: () => req<DesktopInfo>("/desktop"),
+  createStaffUser: (body: { username: string; fullName: string; email?: string | null; password: string; roleId: number; branchId?: number | null; app?: "web" | "desktop" }) =>
     req("/auth/users", { method: "POST", body: JSON.stringify(body) }),
-  updateStaffUser: (id: number, body: { roleId?: number; password?: string; isActive?: boolean }) =>
+  updateStaffUser: (id: number, body: { roleId?: number; branchId?: number; password?: string; isActive?: boolean }) =>
     req(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   // Order Billing
@@ -527,6 +531,8 @@ export interface StaffSessionUser {
   permissions: string[];
   canSwitchRoles: boolean;
   canAccessAllBranches: boolean;
+  /** A Super Admin who has signed in as this job. */
+  actingAs: boolean;
 }
 
 export interface StaffUserRecord {
@@ -539,8 +545,15 @@ export interface StaffUserRecord {
   roleSlug: string;
   branchId: number | null;
   isActive: boolean;
+  lastLoginAt: string | null;
   createdAt: string;
 }
+
+export interface DesktopInfo {
+  files: { platform: string; sizeMb: number | null; builtAt: string | null }[];
+  addresses: string[];
+}
+export const DESKTOP_DOWNLOAD = (platform: string) => `${API_BASE}/desktop/download/${platform}`;
 
 export interface OrderBillRecord {
   id: number;

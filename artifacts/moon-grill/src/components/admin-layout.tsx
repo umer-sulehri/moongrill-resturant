@@ -7,7 +7,16 @@ import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { Moon } from "@/components/pill";
 import { GROUPS, NAV, navFor, type NavItem } from "@/lib/admin-nav";
+import { IN_DESKTOP_APP } from "@/lib/staff";
 import { cn } from "@/lib/utils";
+
+/** Signs the Super Admin in as another job, or back with null, and starts again from Home with nothing left over. */
+export async function signInAs(roleId: number | null, branchId?: number | null) {
+  await erpApi.actAs(roleId, branchId);
+  localStorage.setItem("moongrill.adminScope", branchId ? String(branchId) : "all");
+  localStorage.removeItem("moongrill.activeRole");
+  window.location.assign(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/admin`);
+}
 
 /** Short numbered help at the top of each page. Each person can hide it. */
 function HowTo({ path, steps }: { path: string; steps: string[] }) {
@@ -61,9 +70,9 @@ function StaffLoginGate() {
           <p className="text-[11px] uppercase tracking-[0.28em] text-primary font-semibold mt-4">
             Moon Grill Family Restaurant
           </p>
-          <h1 className="font-display text-3xl mt-1">Staff sign in</h1>
+          <h1 className="font-display text-3xl mt-1">{IN_DESKTOP_APP ? "Desktop sign in" : "Staff sign in"}</h1>
           <p className="text-xs text-muted-foreground mt-1.5">
-            Type your username and password. You will go straight to your own work.
+            {IN_DESKTOP_APP ? "Use your desktop username and password, not the website one." : "Type your username and password. You will go straight to your own work."}
           </p>
         </div>
 
@@ -117,10 +126,10 @@ function StaffLoginGate() {
         </form>
 
         <div className="mt-6 pt-4 border-t flex items-center justify-between text-xs text-muted-foreground">
-          <span>Forgot it? Ask your manager.</span>
-          <Link href="/" className="text-primary hover:underline inline-flex items-center gap-1">
+          <span>Forgot it? Ask {IN_DESKTOP_APP ? "the Super Admin" : "your manager"}.</span>
+          {!IN_DESKTOP_APP && <Link href="/" className="text-primary hover:underline inline-flex items-center gap-1">
             Back to Website <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
+          </Link>}
         </div>
       </div>
     </div>
@@ -133,6 +142,7 @@ export function AdminLayout({
   children,
   requireBranch,
   requiredPermission,
+  requireSuperAdmin,
   fullScreen,
 }: {
   title: string;
@@ -140,6 +150,7 @@ export function AdminLayout({
   children: ReactNode;
   requireBranch?: boolean;
   requiredPermission?: string;
+  requireSuperAdmin?: boolean;
   /** Everything on one screen: the side menu waits behind the menu button. */
   fullScreen?: boolean;
 }) {
@@ -162,7 +173,7 @@ export function AdminLayout({
     mutationFn: erpApi.authLogout,
     onSuccess: () => {
       // Nothing from this person may stay on a shared screen.
-      setActiveRoleSlug("super-admin");
+      setActiveRoleSlug("");
       qc.clear();
       qc.setQueryData(["auth", "me"], { authenticated: false, user: null });
     },
@@ -192,11 +203,10 @@ export function AdminLayout({
   const user = authData.user;
   const roles = rolesData?.roles ?? [];
 
-  // ONLY Owner and Super Admin can preview/switch into any role dashboard.
-  // All other roles are strictly locked to their own assigned role & permissions.
-  const canSwitch = user.canSwitchRoles;
+  // An Owner can look at another job's pages. The Super Admin really signs in as that job instead (signInAs).
+  const canSwitch = user.canSwitchRoles && !user.canAccessAllBranches;
   const previewRole = canSwitch
-    ? roles.find((r) => r.slug === activeRoleSlug) ?? roles.find((r) => r.slug === user.roleSlug) ?? null
+    ? roles.find((r) => r.slug === activeRoleSlug && r.slug !== "super-admin") ?? roles.find((r) => r.slug === user.roleSlug) ?? null
     : roles.find((r) => r.id === user.roleId) ?? null;
 
   const effectiveRoleSlug = previewRole?.slug ?? user.roleSlug;
@@ -210,8 +220,8 @@ export function AdminLayout({
   };
 
   const page = navFor(loc);
-  const canOpen = (n: NavItem) => hasPerm(n.perm) || Boolean(n.orPerm && hasPerm(n.orPerm));
-  const allowedOnCurrentPage = page ? canOpen(page) : hasPerm(requiredPermission);
+  const canOpen = (n: NavItem) => (!n.superOnly || user.canAccessAllBranches) && (hasPerm(n.perm) || Boolean(n.orPerm && hasPerm(n.orPerm)));
+  const allowedOnCurrentPage = page ? canOpen(page) : (!requireSuperAdmin || user.canAccessAllBranches) && hasPerm(requiredPermission);
   const previewing = canSwitch && effectiveRoleSlug !== user.roleSlug;
   const firstPermittedNav = NAV.find((n) => canOpen(n));
 
@@ -296,12 +306,12 @@ export function AdminLayout({
           <p className="text-[10px] font-mono text-muted-foreground truncate">@{user.username} · {user.roleName}</p>
         </div>
         <div className="flex gap-1.5">
-          <Link
+          {!IN_DESKTOP_APP && <Link
             href="/"
             className="flex-1 flex items-center justify-center gap-1 rounded-lg border bg-card px-2 py-1.5 text-[11px] text-muted-foreground hover:text-primary hover:border-primary"
           >
             Website <ArrowUpRight className="h-3 w-3" />
-          </Link>
+          </Link>}
           <button
             onClick={() => logout.mutate()}
             data-testid="button-admin-logout"
@@ -335,6 +345,12 @@ export function AdminLayout({
           </div>
           <div id="page-actions" className={cn("ml-auto flex items-center gap-2", fullScreen && "min-w-0 flex-1 justify-end")}>{actions}</div>
         </header>
+        {user.actingAs && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 sm:px-6 no-print" data-testid="banner-acting">
+            <span>You are signed in as <b>{user.roleName}</b>. What you do is saved under your own name.</span>
+            <button onClick={() => void signInAs(null)} data-testid="button-back-super" className="font-semibold underline">Back to Super Admin</button>
+          </div>
+        )}
         {previewing && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 sm:px-6 no-print" data-testid="banner-preview">
             <span>You are seeing what a <b>{effectiveRoleName}</b> sees.</span>

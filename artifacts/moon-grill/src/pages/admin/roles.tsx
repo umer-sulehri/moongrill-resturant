@@ -1,12 +1,12 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useListBranches } from "@workspace/api-client-react";
-import { AdminLayout, Panel } from "@/components/admin-layout";
+import { AdminLayout, Panel, signInAs } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
 import { erpApi, type RoleRecord } from "@/lib/erp-api";
 import { useStaff } from "@/lib/staff";
 import { useToast } from "@/hooks/use-toast";
-import { ShieldCheck, Plus, Trash2, Check, UserCheck, X } from "lucide-react";
+import { LogIn, ShieldCheck, Plus, Trash2, Check, UserCheck, X } from "lucide-react";
 
 export default function RolesPage() {
   const { activeRoleSlug, setActiveRoleSlug } = useAdminScope();
@@ -39,8 +39,13 @@ export default function RolesPage() {
   const { data: authData } = useQuery({ queryKey: ["auth", "me"], queryFn: erpApi.authMe });
   const { data: staffUsers = [] } = useQuery({
     queryKey: ["auth", "users"],
-    queryFn: erpApi.listStaffUsers,
+    queryFn: () => erpApi.listStaffUsers(),
   });
+
+  const [asBranch, setAsBranch] = useState("");
+  const asBranchId = Number(asBranch) || branches[0]?.id;
+  const enter = (roleId: number, branchId?: number | null) =>
+    signInAs(roleId, branchId).catch((e: Error) => toast({ title: "Could not sign in as this job", description: e.message, variant: "destructive" }));
 
   const createStaffUser = useMutation({
     mutationFn: () =>
@@ -162,15 +167,17 @@ export default function RolesPage() {
             <ShieldCheck className="h-4 w-4 text-primary" /> What each job can open
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Tap a job to see its pages. "See as this job" shows you exactly what that person sees.
+            {isSuperAdmin ? 'Tap a job to see its pages. "Sign in as" lets you work as that job in the branch you choose.' : 'Tap a job to see its pages. "See as this job" shows you exactly what that person sees.'}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Showing as:</span>
-          <span className="rounded-full bg-primary/10 text-primary px-3 py-1 font-semibold">
-            {roles.find((r) => r.slug === activeRoleSlug)?.name ?? "Super Admin"}
-          </span>
-        </div>
+        {isSuperAdmin && (
+          <label className="flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Sign in as, at branch</span>
+            <select value={asBranchId ?? ""} onChange={(e) => setAsBranch(e.target.value)} data-testid="as-branch" className="h-9 rounded-md border bg-background px-2 font-medium">
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
 
       {isLoading ? (
@@ -207,7 +214,16 @@ export default function RolesPage() {
                     </span>
                   </div>
                   <div className="mt-3 flex items-center justify-between pt-2 border-t">
-                    <button
+                    {isSuperAdmin ? (r.slug === "super-admin" ? <span className="text-[11px] text-muted-foreground">This is you</span> : (
+                      <button
+                        type="button"
+                        data-testid={`sign-in-as-${r.slug}`}
+                        onClick={(e) => { e.stopPropagation(); void enter(r.id, asBranchId); }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      >
+                        <LogIn className="h-3.5 w-3.5" /> Sign in as {r.name}
+                      </button>
+                    )) : r.slug !== "super-admin" && <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -220,7 +236,7 @@ export default function RolesPage() {
                     >
                       <UserCheck className="h-3.5 w-3.5" />
                       {isActive ? "Showing now" : "See as this job"}
-                    </button>
+                    </button>}
                     {isSuperAdmin && !r.isSystem && (
                       <button
                         type="button"
@@ -389,7 +405,12 @@ export default function RolesPage() {
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    {isSuperAdmin && u.roleSlug !== "super-admin" && u.branchId != null && (
+                      <button data-testid={`sign-in-user-${u.username}`} onClick={() => void enter(u.roleId, u.branchId)} className="mr-1.5 rounded-md border border-primary px-2.5 py-1 text-[11px] text-primary hover:bg-primary/5">
+                        Sign in as
+                      </button>
+                    )}
                     <button
                       onClick={() => { setResetPwdUser({ id: u.id, username: u.username }); setNewPassword(""); }}
                       className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary hover:text-primary"

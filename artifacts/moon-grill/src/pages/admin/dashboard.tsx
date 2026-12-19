@@ -16,7 +16,7 @@ const COLORS = ["hsl(16 70% 45%)", "hsl(39 78% 50%)", "hsl(150 30% 36%)", "hsl(2
 export default function Dashboard() {
   const { scope } = useAdminScope();
   const { can } = useStaff();
-  const jobs = NAV.filter((n) => n.href !== "/admin" && can(n.perm, n.orPerm ?? n.perm)).slice(0, 8);
+  const jobs = NAV.filter((n) => n.href !== "/admin" && !n.superOnly && can(n.perm, n.orPerm ?? n.perm)).slice(0, 8);
   const params = scope ? { branchId: scope } : {};
   const { data: d, isLoading, isError, refetch } = useGetAdminDashboard(params, { query: { queryKey: getGetAdminDashboardQueryKey(params), refetchInterval: 30000 } });
 

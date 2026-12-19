@@ -30,6 +30,7 @@ const PurchasingPage = lazy(() => import('@/pages/admin/purchasing'));
 const EmployeesPage = lazy(() => import('@/pages/admin/employees'));
 const FinancePage = lazy(() => import('@/pages/admin/finance'));
 const RolesPage = lazy(() => import('@/pages/admin/roles'));
+const DesktopPage = lazy(() => import('@/pages/admin/desktop'));
 const BillingPage = lazy(() => import('@/pages/admin/billing'));
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, refetchOnWindowFocus: false } } });
@@ -62,6 +63,7 @@ function Router() {
         <Route path="/admin/employees" component={EmployeesPage} />
         <Route path="/admin/finance" component={FinancePage} />
         <Route path="/admin/roles" component={RolesPage} />
+        <Route path="/admin/desktop" component={DesktopPage} />
         <Route path="/admin/billing" component={BillingPage} />
         <Route component={NotFound} />
       </Switch>

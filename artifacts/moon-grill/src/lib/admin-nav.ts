@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, ClipboardList, Calculator, ChefHat, BookOpen, Building2, CalendarDays, Megaphone,
-  Package, UtensilsCrossed, Truck, Users, Wallet, ShieldCheck, Receipt, Bike,
+  Package, UtensilsCrossed, Truck, Users, Wallet, ShieldCheck, Receipt, Bike, Monitor,
 } from "lucide-react";
 
 export interface NavItem {
@@ -10,6 +10,8 @@ export interface NavItem {
   perm: string;
   /** A second permission that also opens the page. */
   orPerm?: string;
+  /** Only the Super Admin sees this page. */
+  superOnly?: boolean;
   group: string;
   /** What this page is for, in a few words. */
   what: string;
@@ -39,6 +41,7 @@ export const NAV: NavItem[] = [
   { href: "/admin/cms", l: "Website", i: Megaphone, perm: "cms.manage", group: "Settings", what: "Banners, coupons and reviews", steps: ["Choose a tab.", "Change the text or picture.", "Press Save. Reviews show only after you approve them."] },
   { href: "/admin/branches", l: "Branches", i: Building2, perm: "branches.manage", group: "Settings", what: "Hours, delivery areas and payments", steps: ["Use the switches to open or close a branch.", "Press Edit for hours, delivery areas and payment details."] },
   { href: "/admin/roles", l: "Staff logins", i: ShieldCheck, perm: "roles.manage", group: "Settings", what: "Who can sign in and what they see", steps: ["Press Add staff login.", "Choose the person's job.", "Give them their username and password."] },
+  { href: "/admin/desktop", l: "Desktop app", i: Monitor, perm: "roles.manage", superOnly: true, group: "Settings", what: "Download the app and give desktop logins", steps: ["Download the app and install it on the computer.", "Open it and type the server address once.", "Add a desktop login here and sign in with it there."] },
 ];
 
 export const navFor = (path: string) => NAV.find((n) => n.href === path);

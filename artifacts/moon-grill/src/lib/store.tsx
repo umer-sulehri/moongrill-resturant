@@ -115,7 +115,7 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
     return v && v !== "all" ? Number(v) : null;
   });
   const [activeRoleSlug, setActiveRoleSlugState] = useState<string>(() => {
-    return localStorage.getItem("moongrill.activeRole") || "super-admin";
+    return localStorage.getItem("moongrill.activeRole") || "";
   });
   const setScope = useCallback((v: number | null) => {
     localStorage.setItem("moongrill.adminScope", v == null ? "all" : String(v));
