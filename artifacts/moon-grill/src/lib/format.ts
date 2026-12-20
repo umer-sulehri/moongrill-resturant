@@ -49,6 +49,10 @@ type Payable = { grandTotal: number; paymentStatus: string; payments?: Array<{ a
 export const advancePaid = (o: Pick<Payable, "payments">) => (o.payments ?? []).reduce((n, p) => n + p.amount, 0);
 export const leftToPay = (o: Payable) => (o.paymentStatus === "verified" ? 0 : o.grandTotal - advancePaid(o));
 
+/** Money the restaurant holds for an order right now. */
+export const receivedFor = (o: Payable & { status: string }) =>
+  o.status === "cancelled" || o.paymentStatus === "refunded" ? 0 : o.paymentStatus === "verified" ? o.grandTotal : advancePaid(o);
+
 export const TYPE_LABEL: Record<string, string> = {
   delivery: "Delivery",
   pickup: "Takeaway",

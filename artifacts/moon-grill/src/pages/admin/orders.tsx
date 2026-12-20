@@ -11,10 +11,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Printer, ExternalLink, Check, X, RotateCcw, ArrowRight, Plus, Minus, ShoppingBag } from "lucide-react";
+import { Search, Printer, ExternalLink, Check, X, RotateCcw, ArrowRight, Plus, Minus, ShoppingBag, Trash2 } from "lucide-react";
 import { AdminLayout } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { ItemCustomizer } from "@/components/item-customizer";
+import { DeleteOrderDialog, DeletedOrdersDialog } from "@/components/delete-order";
+import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, advancePaid, leftToPay, payLabel, ago, QUICK_EXTRA } from "@/lib/format";
@@ -350,6 +352,8 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const [staff, setStaff] = useState("");
   const [payNote, setPayNote] = useState("");
   const [init, setInit] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const { can } = useStaff();
   const [addModalMode, setAddModalMode] = useState<"dine_in" | "takeaway_same_bill" | "takeaway_separate" | null>(null);
 
   useEffect(() => {
@@ -405,6 +409,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   )}
                   {!["completed", "cancelled", "pending"].includes(o.status) && <Button size="sm" variant="outline" className="text-destructive" onClick={() => setStatus("cancelled")}>Cancel</Button>}
                   <Button size="sm" variant="outline" onClick={() => window.print()} data-testid="button-print"><Printer className="h-4 w-4 mr-1" />Print</Button>
+                  {can("orders.delete") && <Button size="sm" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10" onClick={() => setDeleting(true)} data-testid="button-delete-order"><Trash2 className="h-4 w-4 mr-1" />Delete order</Button>}
                 </div>
               </div>
               <div className="p-6 space-y-5">
@@ -477,6 +482,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
           )}
         </SheetContent>
       </Sheet>
+      {o && deleting && <DeleteOrderDialog order={o} onClose={() => setDeleting(false)} onDeleted={onClose} />}
       {o && addModalMode && (
         <AddItemsModal
           order={o}
@@ -491,6 +497,8 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
 
 export default function AdminOrders() {
   const { scope } = useAdminScope();
+  const { can } = useStaff();
+  const [showDeleted, setShowDeleted] = useState(false);
   const [status, setStatus] = useState("");
   const [paymentStatus, setPaymentStatus] = useState("");
   const [orderType, setOrderType] = useState("");
@@ -509,6 +517,7 @@ export default function AdminOrders() {
         <select className={sel} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="filter-status"><option value="">All statuses</option>{["pending", "accepted", "preparing", "ready", "dispatched", "completed", "cancelled"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
         <select className={sel} value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)} data-testid="filter-payment"><option value="">All payments</option>{["unpaid", "receipt_submitted", "pending_verification", "verified", "rejected", "refunded"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
         <select className={sel} value={orderType} onChange={(e) => setOrderType(e.target.value)} data-testid="filter-type"><option value="">All types</option>{["delivery", "pickup", "dine_in"].map((s) => <option key={s} value={s}>{TYPE_LABEL[s]}</option>)}</select>
+        {can("orders.delete") && <Button size="sm" variant="outline" className="h-9 sm:ml-auto" onClick={() => setShowDeleted(true)} data-testid="button-deleted-orders"><Trash2 className="h-4 w-4 mr-1" />Deleted orders</Button>}
       </div>
       <div className="rounded-xl border bg-card overflow-x-auto">
         <table className="w-full text-sm">
@@ -534,6 +543,7 @@ export default function AdminOrders() {
           </tbody>
         </table>
       </div>
+      {showDeleted && <DeletedOrdersDialog branchId={scope} onClose={() => setShowDeleted(false)} />}
       {openId && <OrderDetail id={openId} onClose={() => setOpenId(null)} />}
     </AdminLayout>
   );

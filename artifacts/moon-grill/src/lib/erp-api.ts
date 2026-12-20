@@ -17,6 +17,20 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface DeletedOrder {
+  id: number;
+  orderNumber: string;
+  dailyNumber: number | null;
+  orderType: string;
+  customerName: string;
+  grandTotal: number;
+  amountReceived: number;
+  reason: string;
+  deletedBy: string;
+  orderedAt: string;
+  deletedAt: string;
+}
+
 export interface RoleRecord {
   id: number;
   name: string;
@@ -491,6 +505,12 @@ export const erpApi = {
     req("/finance/transactions", { method: "POST", body: JSON.stringify(body) }),
   deleteFinanceTransaction: (id: number) =>
     req<{ deleted: boolean }>(`/finance/transactions/${id}`, { method: "DELETE" }),
+
+  // Deleting orders: the server keeps a copy of each one
+  deleteOrder: (id: number, body: { reason: string; received: number }) =>
+    req<{ deleted: boolean }>(`/orders/${id}`, { method: "DELETE", body: JSON.stringify(body) }),
+  listDeletedOrders: (branchId?: number | null) =>
+    req<DeletedOrder[]>(`/orders/deleted${branchId ? `?branchId=${branchId}` : ""}`),
 
   // Staff Auth
   authMe: () => req<{ authenticated: boolean; user: StaffSessionUser | null }>("/auth/me"),
