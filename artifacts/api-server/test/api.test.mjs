@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -51,7 +51,7 @@ before(async () => {
   uploads = await mkdtemp(path.join(tmpdir(), "mg-uploads-"));
   await client.connect();
   server = spawn("node", ["dist/index.mjs"], {
-    env: { ...process.env, DATABASE_URL: url, API_PORT: String(PORT), UPLOAD_DIR: uploads, DESKTOP_DIR: uploads, LOG_LEVEL: "silent", SESSION_SECRET: "t".repeat(40), NODE_ENV: "test" },
+    env: { ...process.env, DATABASE_URL: url, API_PORT: String(PORT), UPLOAD_DIR: uploads, DESKTOP_DIR: uploads, MOBILE_DIR: uploads, LOG_LEVEL: "silent", SESSION_SECRET: "t".repeat(40), NODE_ENV: "test" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   for (let i = 0; i < 80; i++) {
@@ -545,6 +545,18 @@ test("the Super Admin can sign in as any job, with only that job's rights, and g
   assert.match((await call("GET", "/auth/me", { cookie })).body.user.fullName, /\(as Cashier\)$/);
   const back = await call("POST", "/auth/act-as", { body: { roleId: null }, cookie });
   assert.deepEqual([await status("/finance", back.cookie), (await call("GET", "/auth/me", { cookie: back.cookie })).body.user.actingAs], [200, false]);
+});
+
+test("anyone can get the phone app, and a missing file is explained", async () => {
+  const guest = async (p) => (await fetch(BASE + p)).status;
+  assert.equal(await guest("/mobile"), 200);
+  assert.equal(await guest("/mobile/download"), 404);
+  await writeFile(path.join(uploads, "Moon-Grill.apk"), "app");
+  assert.equal((await fetch(`${BASE}/mobile/download`, { method: "HEAD" })).status, 200, "some phone browsers ask about the file first");
+  const file = await fetch(`${BASE}/mobile/download`);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get("content-type"), "application/vnd.android.package-archive");
+  assert.match(file.headers.get("content-disposition"), /Moon-Grill\.apk/);
 });
 
 test("only the Super Admin can download the desktop app", async () => {

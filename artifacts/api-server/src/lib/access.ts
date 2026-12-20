@@ -54,6 +54,9 @@ const RULES: Rule[] = [
   ["PUT", /^\/storage\/local\/[^/]+$/, "public"], // needs a signed, short-lived link
   ["GET", /^\/storage\//, "public"], // receipts are checked in the route
 
+  // Phone app, for guests and staff
+  ["GET HEAD", /^\/mobile(\/download)?$/, "public"],
+
   // Desktop app installers
   ["GET", /^\/desktop(\/download\/(windows|mac))?$/, "super"],
 
