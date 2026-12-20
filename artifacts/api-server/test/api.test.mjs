@@ -797,3 +797,17 @@ test("uploads work, and receipts are private", async () => {
   assert.equal((await api("GET", file, undefined, "cashier1")).status, 200);
   assert.equal((await api("GET", file, undefined, "cashier2")).status, 403);
 });
+
+test("a General Manager can do more than the manager, but not staff logins or the other branch", async () => {
+  const role = (await q("select permissions from roles where slug = 'general-manager'"))[0].permissions;
+  const manager = (await q("select permissions from roles where slug = 'restaurant-manager'"))[0].permissions;
+  assert.ok(manager.every((p) => role.includes(p)) && role.length > manager.length);
+  const person = { username: `gm_${run}`, fullName: "GM", password: PASSWORD, roleId: await roleId("general-manager"), branchId: branches[0].id };
+  assert.equal((await api("POST", "/auth/users", person, "super")).status, 201);
+  cookies.gm = (await login(person.username)).cookie;
+  const status = async (p) => (await api("GET", p, undefined, "gm")).status;
+  assert.deepEqual([await status("/orders"), await status("/finance"), await status("/hr"), await status("/auth/users"), await status("/desktop")], [200, 200, 200, 403, 403]);
+  assert.equal((await api("PATCH", `/branches/${branches[0].id}`, {}, "gm")).status !== 403, true);
+  assert.equal((await api("PATCH", `/branches/${branches[1].id}`, { isOpen: true }, "gm")).status, 403);
+  assert.equal((await api("POST", "/roles", { name: "Sneaky" }, "gm")).status, 403);
+});

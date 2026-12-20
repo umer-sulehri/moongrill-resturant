@@ -88,6 +88,13 @@ async function runErpSeed() {
         permissions: [...ALL_PERMISSION_KEYS],
       },
       {
+        name: "General Manager",
+        slug: "general-manager",
+        description: "Above the Restaurant Manager. Runs the whole branch, including salaries, money, the website and branch settings.",
+        isSystem: false,
+        permissions: ALL_PERMISSION_KEYS.filter((k) => k !== "roles.manage"),
+      },
+      {
         name: "Restaurant Manager",
         slug: "restaurant-manager",
         description: "Manages daily branch operations, orders, menu, reservations, staff, and stock.",

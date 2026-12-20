@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, rolesTable } from "@workspace/db";
 import { ALL_PERMISSIONS, ensureErpSeeded } from "../lib/seedErp";
@@ -21,7 +21,7 @@ const UpdateRoleSchema = z.object({
 router.get("/roles", async (req: Request, res: Response) => {
   try {
     await ensureErpSeeded();
-    const roles = await db.select().from(rolesTable).orderBy(asc(rolesTable.id));
+    const roles = await db.select().from(rolesTable).orderBy(sql`case when ${rolesTable.slug} = 'general-manager' then 2 else ${rolesTable.id} end`, asc(rolesTable.id));
     res.json({
       roles: roles.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
       allPermissions: ALL_PERMISSIONS,
