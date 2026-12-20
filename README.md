@@ -49,10 +49,20 @@ Each person signs in and sees only their own pages. Every page shows its steps a
 The app is a window to this same live system, so it needs this server to be running.
 
 1. Make the installers once, on a Mac: `cd desktop && npm run package`. They go in `desktop/release`, which Git ignores.
-2. The Super Admin downloads them from **Desktop app** and adds a desktop login for each person.
+2. The Super Admin downloads them from **Desktop and phone app** and adds a desktop login for each person.
 3. On first open, type the server address shown on that page.
 
 Desktop logins work only in the app and website logins only in a browser. The installers are not signed, so Windows and Mac show a warning the first time.
+
+## Phone app
+
+One Android app for guests and staff. It is a window to this same live system. People get it from the public page `/app`, which also has the iPhone steps (Apple allows no downloads from a website).
+
+1. Make it on a Mac with Android Studio: `SERVER=192.168.1.104:5173 MOON_GRILL_KEYS="../keys" mobile/build.sh`. It goes in `mobile/release`, which Git ignores.
+2. `SERVER` is the address the app opens the first time. Make the app again when Moon Grill gets a real web address.
+3. Raise `versionCode` in `mobile/AndroidManifest.xml` for every new version.
+
+Keep a safe copy of the `keys` folder. Phones accept an update only if it is signed with the same key. Staff use their website login in the phone app.
 
 ## Commands
 

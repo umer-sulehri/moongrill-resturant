@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useListBranches } from "@workspace/api-client-react";
 import { Download, KeyRound, Monitor, Plus, X } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
+import { QrCode } from "@/components/qr-code";
 import { useToast } from "@/hooks/use-toast";
 import { DESKTOP_DOWNLOAD, erpApi, type StaffUserRecord } from "@/lib/erp-api";
 import { useStaff } from "@/lib/staff";
@@ -54,10 +55,13 @@ export default function DesktopPage() {
   const port = location.port ? `:${location.port}` : "";
   const addresses = local ? (app?.addresses ?? []).map((ip) => `${ip}${port}`) : [location.protocol === "https:" ? location.origin : location.host];
 
+  const phonePage = addresses[0]?.startsWith("https:") ? addresses[0] : `http://${addresses[0]}`;
+
   return (
-    <AdminLayout title="Desktop app" requireSuperAdmin>
+    <AdminLayout title="Desktop and phone app" requireSuperAdmin>
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
-        <Panel title="Download the app">
+        <div className="space-y-5">
+        <Panel title="Download for computer">
           <div className="space-y-3 p-5">
             {(app?.files ?? []).map((f) => f.builtAt ? (
               <a key={f.platform} href={DESKTOP_DOWNLOAD(f.platform)} data-testid={`download-${f.platform}`} className="flex items-center gap-3 rounded-xl bg-primary px-4 py-3 text-primary-foreground hover:opacity-95">
@@ -75,6 +79,15 @@ export default function DesktopPage() {
             {local && <p className="text-xs text-muted-foreground">The app works while this computer is on and Moon Grill is running, on the same Wi-Fi.</p>}
           </div>
         </Panel>
+        <Panel title="Phone app">
+          <div className="space-y-3 p-5 text-xs" data-testid="phone-app">
+            {addresses[0] && <QrCode text={`${phonePage}/app`} className="mx-auto h-44 w-44 rounded-xl border" />}
+            <p>Scan this with a phone camera. It opens the page to get the app, for guests and staff.</p>
+            <a href="/app" target="_blank" rel="noreferrer" className="block rounded-xl border px-4 py-3 text-center text-sm font-semibold hover:bg-muted">See the page</a>
+            <p className="text-muted-foreground">Staff sign in on the phone with their website login, not a desktop login.</p>
+          </div>
+        </Panel>
+        </div>
 
         <Panel title="Desktop logins" action={<button data-testid="desktop-add" onClick={() => { setForm({ ...empty, password: makePassword() }); setAdding(true); }} className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"><Plus className="h-3.5 w-3.5" /> Add desktop login</button>}>
           <div className="overflow-x-auto">

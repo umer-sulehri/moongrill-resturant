@@ -504,6 +504,7 @@ export const erpApi = {
   actAs: (roleId: number | null, branchId?: number | null) =>
     req<{ ok: boolean }>("/auth/act-as", { method: "POST", body: JSON.stringify({ roleId, branchId }) }),
   listStaffUsers: (app: "web" | "desktop" = "web") => req<StaffUserRecord[]>(`/auth/users?app=${app}`),
+  getMobile: () => req<{ ready: boolean }>("/mobile"),
   getDesktop: () => req<DesktopInfo>("/desktop"),
   createStaffUser: (body: { username: string; fullName: string; email?: string | null; password: string; roleId: number; branchId?: number | null; app?: "web" | "desktop" }) =>
     req("/auth/users", { method: "POST", body: JSON.stringify(body) }),
@@ -553,6 +554,7 @@ export interface DesktopInfo {
   files: { platform: string; sizeMb: number | null; builtAt: string | null }[];
   addresses: string[];
 }
+export const MOBILE_DOWNLOAD = `${API_BASE}/mobile/download`;
 export const DESKTOP_DOWNLOAD = (platform: string) => `${API_BASE}/desktop/download/${platform}`;
 
 export interface OrderBillRecord {

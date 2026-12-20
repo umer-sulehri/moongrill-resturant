@@ -13,6 +13,7 @@ import Track from '@/pages/track';
 import Reservations from '@/pages/reservations';
 import About from '@/pages/about';
 import Contact from '@/pages/contact';
+import GetApp from '@/pages/get-app';
 
 // Guests never download the staff pages.
 const Dashboard = lazy(() => import('@/pages/admin/dashboard'));
@@ -48,6 +49,7 @@ function Router() {
         <Route path="/reservations" component={Reservations} />
         <Route path="/about" component={About} />
         <Route path="/contact" component={Contact} />
+        <Route path="/app" component={GetApp} />
         <Route path="/admin" component={Dashboard} />
         <Route path="/admin/orders" component={AdminOrders} />
         <Route path="/admin/pos" component={POS} />

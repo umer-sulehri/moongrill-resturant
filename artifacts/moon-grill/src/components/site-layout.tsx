@@ -11,6 +11,7 @@ import { pkr } from "@/lib/format";
 import { DishImage } from "@/components/dish-image";
 import { Moon } from "@/components/pill";
 import { cn } from "@/lib/utils";
+import { IN_PHONE_APP } from "@/lib/staff";
 
 export function useCurrentBranch(): { branch: Branch | undefined; branches: Branch[]; isLoading: boolean } {
   const { branchId } = useStore();
@@ -190,7 +191,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   useEffect(() => { setMobile(false); window.scrollTo(0, 0); }, [loc]);
 
   useEffect(() => {
-    const page = NAV.find((n) => n.href !== "/" && loc.startsWith(n.href))?.label ?? { "/checkout": "Checkout" }[loc] ?? (loc.startsWith("/orders") ? "Your order" : "");
+    const page = NAV.find((n) => n.href !== "/" && loc.startsWith(n.href))?.label ?? { "/checkout": "Checkout", "/app": "Get the app" }[loc] ?? (loc.startsWith("/orders") ? "Your order" : "");
     document.title = page ? `${page} | ${brand}` : `${brand} | Karahi, BBQ, Pizza & Steaks`;
   }, [loc, brand]);
   const shortBranchName = branch
@@ -308,6 +309,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           <div className="lg:hidden border-t bg-background px-4 py-4 space-y-1 rise">
             <button onClick={() => setBranchPickerOpen(true)} className="w-full text-left flex items-center gap-2 rounded-lg border px-3 py-2 text-sm mb-2"><MapPin className="h-4 w-4 text-primary" />{branch?.name ?? "Select branch"}</button>
             {NAV.map((n) => <Link key={n.href} href={n.href} className="block px-3 py-2 rounded-lg hover:bg-secondary">{n.label}</Link>)}
+            {!IN_PHONE_APP && <Link href="/app" className="block px-3 py-2 rounded-lg hover:bg-secondary">Get the app</Link>}
           </div>
         )}
       </header>
@@ -325,7 +327,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.25em] text-primary mb-3">Visit</p>
-            <ul className="space-y-2 text-sm">{NAV.map((n) => <li key={n.href}><Link href={n.href} className="hover:text-primary">{n.label}</Link></li>)}</ul>
+            <ul className="space-y-2 text-sm">{NAV.map((n) => <li key={n.href}><Link href={n.href} className="hover:text-primary">{n.label}</Link></li>)}{!IN_PHONE_APP && <li><Link href="/app" className="hover:text-primary" data-testid="link-get-app">Get the app</Link></li>}</ul>
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.25em] text-primary mb-3">Your branch</p>
