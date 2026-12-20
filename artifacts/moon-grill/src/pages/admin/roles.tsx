@@ -60,7 +60,7 @@ export default function RolesPage() {
       qc.invalidateQueries({ queryKey: ["auth", "users"] });
       setShowCreateUser(false);
       setNewUser({ username: "", fullName: "", password: "", roleId: "", branchId: "" });
-      toast({ title: "Staff login account created" });
+      toast({ title: "Staff login added" });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -97,7 +97,7 @@ export default function RolesPage() {
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp", "roles"] });
-      toast({ title: "Role permissions updated", description: "Changes apply immediately across the Admin Dashboard." });
+      toast({ title: "Saved", description: "It works from now on." });
     },
     onError: (e: Error) => toast({ title: "Failed to save role", description: e.message, variant: "destructive" }),
   });
@@ -260,27 +260,27 @@ export default function RolesPage() {
           {selectedRole && (
             <Panel
               className="lg:col-span-8"
-              title={`Permissions for ${selectedRole.name}`}
+              title={`What ${selectedRole.name} can open`}
               action={isSuperAdmin &&
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setDraftPerms(allPermissions.map((p) => p.key))}
                     className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary"
                   >
-                    Grant All
+                    Choose all
                   </button>
                   <button
                     onClick={() => setDraftPerms(["dashboard.view"])}
                     className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary"
                   >
-                    Reset Minimal
+                    Clear
                   </button>
                   <button
                     disabled={saveRole.isPending}
                     onClick={() => saveRole.mutate()}
                     className="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-3.5 py-1.5 text-xs font-medium disabled:opacity-50"
                   >
-                    <Check className="h-3.5 w-3.5" /> {saveRole.isPending ? "Saving..." : "Save Permissions"}
+                    <Check className="h-3.5 w-3.5" /> {saveRole.isPending ? "Saving..." : "Save"}
                   </button>
                 </div>
               }
@@ -288,8 +288,9 @@ export default function RolesPage() {
               <div className="p-5 space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="block mb-1 font-medium">Role Name</label>
+                    <label className="block mb-1 font-medium">Job name</label>
                     <input
+                      aria-label="Job name"
                       value={draftName}
                       disabled={!isSuperAdmin}
                       onChange={(e) => setDraftName(e.target.value)}
@@ -299,6 +300,7 @@ export default function RolesPage() {
                   <div>
                     <label className="block mb-1 font-medium">Description</label>
                     <input
+                      aria-label="Description"
                       value={draftDesc}
                       disabled={!isSuperAdmin}
                       onChange={(e) => setDraftDesc(e.target.value)}
@@ -327,7 +329,6 @@ export default function RolesPage() {
                               />
                               <span>
                                 <span className="font-medium text-foreground block">{p.label}</span>
-                                <span className="text-[10px] font-mono text-muted-foreground">{p.key}</span>
                               </span>
                             </label>
                           );
@@ -345,13 +346,13 @@ export default function RolesPage() {
       {/* Staff Login Accounts Management (Owner & Super Admin) */}
       <Panel
         className="mt-6"
-        title="Staff Login Accounts & Role Credentials"
+        title="Website logins"
         action={
           <button
             onClick={() => setShowCreateUser(true)}
             className="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-xs font-medium"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Staff Login
+            <Plus className="h-3.5 w-3.5" /> Add staff login
           </button>
         }
       >
@@ -361,7 +362,7 @@ export default function RolesPage() {
               <tr>
                 <th className="px-4 py-3">Username</th>
                 <th className="px-4 py-3">Staff Name</th>
-                <th className="px-4 py-3">Branch Access</th>
+                <th className="px-4 py-3">Branch</th>
                 <th className="px-4 py-3">Job</th>
                 <th className="px-4 py-3">Can open</th>
                 <th className="px-4 py-3 text-right">Password</th>
@@ -371,7 +372,7 @@ export default function RolesPage() {
               {staffUsers.map((u) => {
                 const branchLabel =
                   u.roleSlug === "super-admin" || u.branchId == null
-                    ? "Both Branches (All)"
+                    ? "All branches"
                     : branches.find((b) => b.id === u.branchId)?.name ?? `Branch #${u.branchId}`;
                 return (
                 <tr key={u.id} className="hover:bg-muted/30">
@@ -415,7 +416,7 @@ export default function RolesPage() {
                       onClick={() => { setResetPwdUser({ id: u.id, username: u.username }); setNewPassword(""); }}
                       className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary hover:text-primary"
                     >
-                      Reset Password
+                      New password
                     </button>
                   </td>
                 </tr>
@@ -426,25 +427,25 @@ export default function RolesPage() {
         </div>
       </Panel>
 
-      {/* Add Staff Login Modal */}
+      {/* Add staff login Modal */}
       {showCreateUser && (
         <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
           <div className="bg-card rounded-2xl border max-w-md w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-2xl">Add Staff Login</h3>
-              <button onClick={() => setShowCreateUser(false)}><X className="h-5 w-5" /></button>
+              <h3 className="font-display text-2xl">Add staff login</h3>
+              <button aria-label="Close" onClick={() => setShowCreateUser(false)}><X className="h-5 w-5" /></button>
             </div>
             <div className="space-y-3 text-xs">
               <input placeholder="Username (e.g. nightmanager) *" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               <input placeholder="Full Name *" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               <input type="password" placeholder="Password (at least 8 letters or numbers) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               <select value={newUser.roleId} onChange={(e) => setNewUser({ ...newUser, roleId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                <option value="">Assign Role *</option>
+                <option value="">Choose the job *</option>
                 {roles.filter(canGive).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               {authData?.user?.canAccessAllBranches && (
                 <select value={newUser.branchId} onChange={(e) => setNewUser({ ...newUser, branchId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                  <option value="">Assign Branch (Both Branches for Super Admin)</option>
+                  <option value="">Choose the branch</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               )}
@@ -452,7 +453,7 @@ export default function RolesPage() {
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowCreateUser(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
               <button disabled={!newUser.username || !newUser.fullName || newUser.password.length < 8 || !newUser.roleId} onClick={() => createStaffUser.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
-                Create Account
+                {!newUser.username ? "Type a username" : !newUser.fullName ? "Type the full name" : newUser.password.length < 8 ? "Password needs 8 letters or more" : !newUser.roleId ? "Choose the job" : "Save"}
               </button>
             </div>
           </div>
@@ -464,14 +465,14 @@ export default function RolesPage() {
         <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
           <div className="bg-card rounded-2xl border max-w-sm w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-2xl">Reset Password — @{resetPwdUser.username}</h3>
-              <button onClick={() => setResetPwdUser(null)}><X className="h-5 w-5" /></button>
+              <h3 className="font-display text-2xl">New password for {resetPwdUser.username}</h3>
+              <button aria-label="Close" onClick={() => setResetPwdUser(null)}><X className="h-5 w-5" /></button>
             </div>
             <input type="password" placeholder="New password (at least 8 letters or numbers)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs bg-background" />
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setResetPwdUser(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
               <button disabled={newPassword.length < 8} onClick={() => updateStaffUser.mutate({ id: resetPwdUser.id, password: newPassword })} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
-                Update Password
+                Save password
               </button>
             </div>
           </div>
@@ -484,12 +485,12 @@ export default function RolesPage() {
           <div className="bg-card rounded-2xl border max-w-2xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-2xl">New job type</h3>
-              <button onClick={() => setShowCreate(false)}><X className="h-5 w-5" /></button>
+              <button aria-label="Close" onClick={() => setShowCreate(false)}><X className="h-5 w-5" /></button>
             </div>
             <div className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block mb-1 font-medium">Role Name *</label>
+                  <label className="block mb-1 font-medium">Job name *</label>
                   <input
                     placeholder="e.g. Night Shift Supervisor"
                     value={newRole.name}
@@ -500,7 +501,7 @@ export default function RolesPage() {
                 <div>
                   <label className="block mb-1 font-medium">Description</label>
                   <input
-                    placeholder="Custom permissions for this role"
+                    placeholder="What this job is for"
                     value={newRole.description}
                     onChange={(e) => setNewRole({ ...newRole, description: e.target.value })}
                     className="w-full rounded-lg border px-3 py-2 bg-background"
@@ -509,7 +510,7 @@ export default function RolesPage() {
               </div>
 
               <div>
-                <p className="font-medium mb-2">Assign Any Permissions ({newRole.permissions.length} selected)</p>
+                <p className="font-medium mb-2">What can they open? ({newRole.permissions.length} selected)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
                   {allPermissions.map((p) => (
                     <label key={p.key} className="flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer hover:bg-muted/40">
@@ -535,7 +536,7 @@ export default function RolesPage() {
                 onClick={() => createRole.mutate()}
                 className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50"
               >
-                {createRole.isPending ? "Creating..." : "Create Role"}
+                {createRole.isPending ? "Creating..." : newRole.name.trim() ? "Save" : "Type a name"}
               </button>
             </div>
           </div>
