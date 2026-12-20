@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Moon Grill</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; background: #fdf9f0; color: #2b1d16; font: 16px/1.5 system-ui, sans-serif; }
+      form { width: 100%; max-width: 400px; text-align: center; }
+      img { width: 220px; margin-bottom: -20px; }
+      h1 { margin: 0 0 4px; font: 400 30px Georgia, serif; }
+      p { margin: 0 0 20px; color: #6b5b50; }
+      label { display: block; margin: 36px 0 6px; text-align: left; font-size: 14px; font-weight: 600; }
+      small { display: block; margin-top: 6px; color: #6b5b50; text-align: left; }
+      input[type="text"] { width: 100%; padding: 14px; border: 1px solid #d9cdbd; border-radius: 12px; background: #fff; font: inherit; }
+      button { width: 100%; padding: 17px; margin-bottom: 12px; border: 1px solid #c24a1f; border-radius: 12px; background: #c24a1f; color: #fff; font: inherit; font-weight: 600; }
+      .second { background: #fff; color: #a83c15; }
+      #problem { padding: 12px; border: 1px solid #fecdd3; border-radius: 12px; background: #fff1f2; color: #be123c; }
+    </style>
+  </head>
+  <body>
+    <form>
+      <img src="logo.png" alt="" />
+      <h1>Moon Grill</h1>
+      <p>How will you use the app?</p>
+      <p id="problem" role="alert" hidden></p>
+      <button value="/">Order food</button>
+      <button value="/admin" class="second">I work here</button>
+      <label for="address">Moon Grill address</label>
+      <input type="text" inputmode="url" id="address" placeholder="192.168.1.104:5173" autocapitalize="off" autocomplete="off" spellcheck="false" />
+      <small>Change it only if Moon Grill gives you a new one.</small>
+    </form>
+    <script src="server.js"></script>
+    <script>
+      const q = new URLSearchParams(location.search), form = document.forms[0], problem = document.getElementById("problem");
+      form.address.value = q.get("address") || MOON_GRILL_ADDRESS;
+      if (q.get("problem")) { problem.textContent = q.get("problem"); problem.hidden = false; }
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const button = e.submitter || form.querySelector("button");
+        const name = button.textContent;
+        button.textContent = "Opening...";
+        setTimeout(() => (button.textContent = name), 8000);
+        location.href = "https://setup.invalid/?" + new URLSearchParams({ address: form.address.value, start: button.value });
+      });
+    </script>
+  </body>
+</html>

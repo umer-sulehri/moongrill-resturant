@@ -66,3 +66,7 @@ backups/
 
 # Desktop app installers (made with: cd desktop && npm run package)
 /desktop/release/
+
+# Phone app (made with: mobile/build.sh)
+/mobile/release/
+*.jks

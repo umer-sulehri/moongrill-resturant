@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cream">#FFFDF9F0</color>
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cream</item>
+        <item name="android:statusBarColor">#FF331A0B</item>
+        <item name="android:navigationBarColor">#FF331A0B</item>
+        <item name="android:colorAccent">#FFC24A1F</item>
+    </style>
+</resources>
