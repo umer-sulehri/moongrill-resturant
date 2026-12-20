@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, ne, desc, inArray, and } from "drizzle-orm";
+import { eq, ne, desc, inArray, and, getTableColumns } from "drizzle-orm";
 import {
   db,
   branchesTable,
@@ -9,6 +9,7 @@ import {
   orderItemsTable,
   reservationsTable,
   deliveryRidersTable,
+  deletedOrdersTable,
 } from "@workspace/db";
 import {
   CreateOrderBody,
@@ -27,6 +28,7 @@ import { nowInPakistan } from "../lib/bookings";
 import {
   CLOSED_STATUSES,
   changeOrderStatus,
+  deleteOrder,
   nextDailyNumber,
   seatTableForOrder,
 } from "../lib/orderEffects";
@@ -664,6 +666,52 @@ router.get(
     }
   },
 );
+
+// ── Deleted orders ──────────────────────────────────────────────────────────
+router.get("/orders/deleted", async (req: Request, res: Response) => {
+  try {
+    const branchId = Number(req.query.branchId) || undefined;
+    const { snapshot: _full, ...columns } = getTableColumns(deletedOrdersTable);
+    res.json(
+      await db
+        .select(columns)
+        .from(deletedOrdersTable)
+        .where(branchId ? eq(deletedOrdersTable.branchId, branchId) : undefined)
+        .orderBy(desc(deletedOrdersTable.id))
+        .limit(200),
+    );
+  } catch (err) {
+    req.log.error({ err }, "Failed to list deleted orders");
+    res.status(500).json({ error: "Deleted orders did not load" });
+  }
+});
+
+router.delete("/orders/:id", async (req: Request, res: Response) => {
+  try {
+    const reason = String(req.body?.reason ?? "").trim().slice(0, 200);
+    if (!reason) throw new HttpError(400, "Write why you are deleting this order.");
+    await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(ordersTable)
+        .where(eq(ordersTable.id, Number(req.params.id)))
+        .for("update");
+      if (!order) throw new HttpError(404, "This order was already deleted.");
+      // The screen sends the money it showed, so a payment taken meanwhile is not missed.
+      if (!(Math.abs(Number(req.body?.received) - sumReceived(order)) < 0.01))
+        throw new HttpError(409, "A payment on this order just changed. Check it and try again.");
+      await deleteOrder(tx, order, reason, req.staff?.fullName ?? "Staff");
+    });
+    res.json({ deleted: true });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err }, "Failed to delete order");
+    res.status(500).json({ error: "The order was not deleted. Please try again." });
+  }
+});
 
 // ── Single Order ────────────────────────────────────────────────────────────
 router.get("/orders/:id", async (req: Request, res: Response) => {

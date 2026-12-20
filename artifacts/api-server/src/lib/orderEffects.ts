@@ -1,7 +1,11 @@
 import { and, eq, gte, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   db,
+  deletedOrdersTable,
+  deliveryRidersTable,
   inventoryItemsTable,
+  orderBillsTable,
+  orderItemsTable,
   ordersTable,
   restaurantTablesTable,
   stockMovementsTable,
@@ -10,6 +14,7 @@ import {
 } from "@workspace/db";
 import { nowInPakistan } from "./bookings";
 import { HttpError } from "./httpError";
+import { sumReceived } from "./payments";
 import { moveStock } from "./stock";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -39,7 +44,18 @@ export async function nextDailyNumber(tx: Tx, branchId: number, orderType: strin
         ),
       ),
     );
-  return row.last + 1;
+  // The number of an order deleted today is not given to another guest.
+  const [gone] = await tx
+    .select({ last: sql<number>`coalesce(max(${deletedOrdersTable.dailyNumber}), 0)::int` })
+    .from(deletedOrdersTable)
+    .where(
+      and(
+        eq(deletedOrdersTable.branchId, branchId),
+        eq(deletedOrdersTable.orderType, orderType),
+        gte(deletedOrdersTable.orderedAt, startOfDay),
+      ),
+    );
+  return Math.max(row.last, gone.last) + 1;
 }
 
 /** Orders still running on a table. */
@@ -112,8 +128,8 @@ export const freeJoinedTables = (tx: Tx, tableId: number) =>
     .set({ status: "available", mergedIntoTableId: null })
     .where(eq(restaurantTablesTable.mergedIntoTableId, tableId));
 
-/** When the last order of a table is completed, the table is free again. */
-async function freeTableAfterOrder(tx: Tx, order: Order, actor: string) {
+/** When the last order of a table is completed or deleted, the table is free again. */
+async function freeTableAfterOrder(tx: Tx, order: Order, actor: string, what: "completed" | "deleted") {
   if (order.orderType !== "dine_in" || !order.tableNumber) return;
   const table = await lockTable(tx, order.branchId, order.tableNumber);
   if (!table?.activeSessionId) return;
@@ -133,13 +149,13 @@ async function freeTableAfterOrder(tx: Tx, order: Order, actor: string) {
     tableId: table.id,
     tableName: table.name,
     action: "closed",
-    details: `Order ${order.orderNumber} completed`,
+    details: `Order ${order.orderNumber} ${what}`,
     actor,
   });
 }
 
-/** Puts back what an order took from stock. Only for orders cancelled before cooking. */
-async function returnIngredients(tx: Tx, order: Order, actor: string) {
+/** Puts back what an order took from stock. Only for orders cancelled or deleted before cooking. */
+async function returnIngredients(tx: Tx, order: Order, actor: string, what: "cancelled" | "deleted") {
   const used = await tx
     .select()
     .from(stockMovementsTable)
@@ -172,7 +188,7 @@ async function returnIngredients(tx: Tx, order: Order, actor: string) {
         movementType: "sale_return",
         branchId: order.branchId,
         reference: order.orderNumber,
-        reason: "Order cancelled before cooking",
+        reason: `Order ${what} before cooking`,
         actor,
         storeId,
         centerId,
@@ -206,7 +222,48 @@ export async function changeOrderStatus(
     .update(ordersTable)
     .set({ status: next, updatedAt: new Date() })
     .where(eq(ordersTable.id, order.id));
-  if (next === "completed") await freeTableAfterOrder(tx, order, actor);
+  if (next === "completed") await freeTableAfterOrder(tx, order, actor, "completed");
   if (next === "cancelled" && ["pending", "accepted"].includes(order.status))
-    await returnIngredients(tx, order, actor);
+    await returnIngredients(tx, order, actor, "cancelled");
+}
+
+/**
+ * Takes an order and its bill out of sales, the kitchen and every list. A full copy stays in
+ * deleted_orders. Call it inside the transaction, with the order row locked.
+ */
+export async function deleteOrder(tx: Tx, order: Order, reason: string, actor: string) {
+  const items = await tx.select().from(orderItemsTable).where(eq(orderItemsTable.orderId, order.id));
+  const bills = await tx.select().from(orderBillsTable).where(eq(orderBillsTable.orderId, order.id));
+  await tx.insert(deletedOrdersTable).values({
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    dailyNumber: order.dailyNumber,
+    branchId: order.branchId,
+    orderType: order.orderType,
+    customerName: order.customerName,
+    grandTotal: order.grandTotal,
+    amountReceived: sumReceived(order),
+    reason,
+    deletedBy: actor,
+    orderedAt: order.createdAt,
+    snapshot: { order, items, bills },
+  });
+  await tx.delete(orderBillsTable).where(eq(orderBillsTable.orderId, order.id));
+  await tx.delete(ordersTable).where(eq(ordersTable.id, order.id)); // its items go with it
+
+  if (["pending", "accepted"].includes(order.status)) await returnIngredients(tx, order, actor, "deleted");
+  // A closed order no longer holds its table: other guests may be sitting there.
+  if (!CLOSED_STATUSES.includes(order.status)) await freeTableAfterOrder(tx, order, actor, "deleted");
+  if (order.deliveryRiderId && order.status === "dispatched") {
+    const [stillOut] = await tx
+      .select({ id: ordersTable.id })
+      .from(ordersTable)
+      .where(and(eq(ordersTable.deliveryRiderId, order.deliveryRiderId), eq(ordersTable.status, "dispatched")))
+      .limit(1);
+    if (!stillOut)
+      await tx
+        .update(deliveryRidersTable)
+        .set({ status: "available" })
+        .where(eq(deliveryRidersTable.id, order.deliveryRiderId));
+  }
 }

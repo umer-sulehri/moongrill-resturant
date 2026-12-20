@@ -353,6 +353,26 @@ export const orderBillsTable = pgTable("order_bills", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+/** Orders removed by a manager. The full order is kept here, outside sales and every list. */
+export const deletedOrdersTable = pgTable("deleted_orders", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().unique(),
+  orderNumber: text("order_number").notNull(),
+  dailyNumber: integer("daily_number"),
+  branchId: integer("branch_id")
+    .notNull()
+    .references(() => branchesTable.id),
+  orderType: text("order_type").notNull(),
+  customerName: text("customer_name").notNull(),
+  grandTotal: doublePrecision("grand_total").notNull(),
+  amountReceived: doublePrecision("amount_received").notNull().default(0),
+  reason: text("reason").notNull(),
+  deletedBy: text("deleted_by").notNull(),
+  orderedAt: timestamp("ordered_at").notNull(),
+  deletedAt: timestamp("deleted_at").defaultNow().notNull(),
+  snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+});
+
 // ── 10. Delivery Management & Customers ─────────────────────────────────────
 export const deliveryRidersTable = pgTable("delivery_riders", {
   id: serial("id").primaryKey(),

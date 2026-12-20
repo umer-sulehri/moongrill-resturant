@@ -811,3 +811,92 @@ test("a General Manager can do more than the manager, but not staff logins or th
   assert.equal((await api("PATCH", `/branches/${branches[1].id}`, { isOpen: true }, "gm")).status, 403);
   assert.equal((await api("POST", "/roles", { name: "Sneaky" }, "gm")).status, 403);
 });
+
+test("only the Owner, General Manager and Super Admin delete an order, and a copy is kept", async () => {
+  cookies.gm ??= (await login(`gm_${run}`)).cookie;
+  const person = { username: `rm_${run}`, fullName: "RM", password: PASSWORD, roleId: await roleId("restaurant-manager"), branchId: branches[0].id };
+  assert.equal((await api("POST", "/auth/users", person, "super")).status, 201);
+  cookies.rm = (await login(person.username)).cookie;
+  const del = (o, who = "gm", body = {}) => api("DELETE", `/orders/${o.id}`, { reason: "Wrong order", received: 0, ...body }, who);
+  const pnl = async () => (await api("GET", "/finance", undefined, "gm")).body.pnl;
+
+  // Who may do it, and what must be said
+  const t = await newTable();
+  const before = await pnl();
+  const [a, b] = [await posOrder({ tableNumber: t.name }), await posOrder({ tableNumber: t.name })];
+  for (const who of ["cashier1", "chef1", "rm", "cashier2"]) assert.equal((await del(a, who)).status, 403, who);
+  assert.equal((await del(a)).status, 200);
+  assert.equal((await api("DELETE", `/orders/${b.id}`, { reason: "x", received: 0 })).status, 401);
+  assert.equal((await del(b, "gm", { reason: "  " })).status, 400);
+  assert.equal((await t.now()).status, "occupied", "the other order is still open");
+
+  // A paid and billed order leaves the bills, the money and the table
+  assert.equal((await api("POST", "/billing", { orderId: b.id, paymentMethod: "cash" }, "cashier1")).status, 201);
+  assert.equal((await pnl()).orderRevenue, before.orderRevenue + b.grandTotal);
+  assert.equal((await del(b)).status, 409, "the screen did not show the payment yet");
+  const both = await Promise.all([del(b, "gm", { received: b.grandTotal }), del(b, "owner1", { received: b.grandTotal })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 404], "only once");
+  assert.equal((await t.now()).status, "available");
+  const after = await pnl();
+  assert.deepEqual([after.orderRevenue, after.unpaidOrders], [before.orderRevenue, before.unpaidOrders]);
+  assert.equal((await api("GET", `/orders/${b.id}`, undefined, "gm")).status, 404);
+  assert.equal((await api("GET", `/orders/track/${b.orderNumber}`)).status, 404);
+  assert.ok(!(await api("GET", "/orders", undefined, "gm")).body.some((o) => o.id === b.id));
+  assert.ok(!JSON.stringify((await api("GET", "/billing", undefined, "gm")).body).includes(b.orderNumber));
+  assert.ok(!JSON.stringify((await api("GET", "/kitchen/tickets", undefined, "gm")).body).includes(b.orderNumber));
+  const [kept] = await q("select * from deleted_orders where order_id = $1", [b.id]);
+  assert.deepEqual([kept.reason, kept.amount_received, kept.snapshot.items.length, kept.snapshot.bills.length], ["Wrong order", b.grandTotal, 1, 1]);
+
+  // The list is for the same people, one branch each
+  const list = await api("GET", "/orders/deleted", undefined, "gm");
+  assert.ok(list.body.some((o) => o.orderNumber === b.orderNumber) && !("snapshot" in list.body[0]));
+  assert.equal((await api("GET", "/orders/deleted", undefined, "rm")).status, 403);
+  const far = (await api("POST", "/orders", order({ branchId: branches[1].id }))).body;
+  if (far.id) {
+    assert.equal((await del(far)).status, 403, "another branch");
+    assert.equal((await del(far, "super")).status, 200);
+    assert.ok(!(await api("GET", "/orders/deleted", undefined, "gm")).body.some((o) => o.orderNumber === far.orderNumber));
+  }
+
+  // New guests on the table are not sent away when an old order is deleted
+  const old = await posOrder({ tableNumber: t.name });
+  await api("PATCH", `/orders/${old.id}/payment`, { paymentStatus: "verified" }, "cashier1");
+  assert.equal((await api("PATCH", `/orders/${old.id}/status`, { status: "completed" }, "cashier1")).status, 200);
+  assert.equal((await api("POST", `/tables/${t.id}/session`, { guestName: "New", guestCount: 2 }, "cashier1")).status < 300, true);
+  assert.equal((await del(old, "gm", { received: old.grandTotal })).status, 200);
+  assert.equal((await t.now()).status, "occupied");
+
+  // The number of a deleted order is not given to the next guest
+  const p1 = await posOrder({ orderType: "pickup" });
+  assert.equal((await del(p1, "gm", { received: p1.grandTotal })).status, 200);
+  assert.equal((await posOrder({ orderType: "pickup" })).dailyNumber, p1.dailyNumber + 1);
+});
+
+test("deleting an order before cooking gives its ingredients back, and its rider is free", async () => {
+  cookies.gm ??= (await login(`gm_${run}`)).cookie;
+  const del = (o) => api("DELETE", `/orders/${o.id}`, { reason: "Made twice", received: 0 }, "gm").then((r) => r.status);
+  const item = await newItem(10);
+  const [recipe] = await q("insert into recipes (menu_item_id, menu_item_name, name) values ($1, 'Test', 'Test') returning id", [dish.id]);
+  await q("insert into recipe_ingredients (recipe_id, inventory_item_id, inventory_item_name, quantity, unit) values ($1, $2, 'Test', 3, 'kg')", [recipe.id, item.id]);
+  await q("update recipes set is_active = (id = $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  try {
+    const [a, b, c] = [await posOrder(), await posOrder(), await posOrder()];
+    assert.equal(await item.stock(), 1);
+    assert.equal(await del(a), 200);
+    assert.equal(await item.stock(), 4);
+    await api("PATCH", `/orders/${b.id}/status`, { status: "preparing" }, "cashier1");
+    assert.equal(await del(b), 200);
+    assert.equal(await item.stock(), 4, "cooked food does not come back");
+    await api("PATCH", `/orders/${c.id}/status`, { status: "cancelled" }, "cashier1");
+    assert.equal(await del(c), 200);
+    assert.equal(await item.stock(), 7, "a cancelled order gives back only once");
+  } finally {
+    await q("update recipes set is_active = (id <> $2) where menu_item_id = $1", [dish.id, recipe.id]);
+  }
+  const [zone] = (await api("GET", "/branches")).body[0].deliveryZones;
+  const rider = (await api("POST", "/delivery/riders", { name: "Rider Del", phone: "0300" }, "cashier1")).body;
+  const o = await posOrder({ orderType: "delivery", paymentMethod: "cod", deliveryAddress: "Street 1", deliveryZone: zone.name, deliveryRiderId: rider.id });
+  assert.equal((await api("PATCH", `/delivery/orders/${o.id}`, { deliveryStatus: "out_for_delivery" }, "cashier1")).status, 200);
+  assert.equal(await del(o), 200);
+  assert.equal((await q("select status from delivery_riders where id = $1", [rider.id]))[0].status, "available");
+});

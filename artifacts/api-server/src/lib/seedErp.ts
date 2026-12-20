@@ -23,6 +23,7 @@ export const ALL_PERMISSIONS = [
   { key: "dashboard.view", label: "View Dashboard & KPIs", group: "Core" },
   { key: "orders.view", label: "View Orders", group: "Orders & POS" },
   { key: "orders.manage", label: "Accept, Update & Cancel Orders", group: "Orders & POS" },
+  { key: "orders.delete", label: "Delete Orders", group: "Orders & POS" },
   { key: "orders.verify_payment", label: "Verify / Reject Payment Receipts", group: "Orders & POS" },
   { key: "pos.use", label: "Operate Physical POS Terminal", group: "Orders & POS" },
   { key: "kitchen.view", label: "Access Kitchen Display (KDS)", group: "Kitchen & Recipes" },
