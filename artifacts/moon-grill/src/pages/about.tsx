@@ -2,7 +2,7 @@ import { useGetHomepageContent, useListBranches } from "@workspace/api-client-re
 import { Skeleton } from "@/components/ui/skeleton";
 import { MapPin, Phone, Clock } from "lucide-react";
 import { SiteLayout, PageHead, BranchStatus } from "@/components/site-layout";
-import { img } from "@/lib/format";
+import { img, fullAddress } from "@/lib/format";
 
 const PILLARS = [
   { n: "01", t: "The karahi", d: "Patyala-style mutton, tomatoes broken down by hand, finished with ginger juliennes and green chilli over a roaring flame." },
@@ -41,7 +41,7 @@ export default function About() {
               <h3 className="font-display text-3xl">{b.name}</h3>
               {b.tagline && <p className="text-muted-foreground italic">{b.tagline}</p>}
               <div className="mt-4 space-y-2 text-sm">
-                <p className="flex gap-2"><MapPin className="h-4 w-4 text-primary shrink-0" />{b.address}, {b.city}</p>
+                <p className="flex gap-2"><MapPin className="h-4 w-4 text-primary shrink-0" />{fullAddress(b)}</p>
                 <p className="flex gap-2"><Phone className="h-4 w-4 text-primary" />{b.phone}</p>
                 <p className="flex gap-2"><Clock className="h-4 w-4 text-primary" />{b.openingHours}</p>
               </div>

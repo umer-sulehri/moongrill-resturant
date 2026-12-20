@@ -1,6 +1,6 @@
 export function pkr(n: number | null | undefined): string {
   const v = Math.round(Number(n ?? 0));
-  return `Rs. ${v.toLocaleString("en-PK")}`;
+  return `${v < 0 ? "-" : ""}Rs. ${Math.abs(v).toLocaleString("en-PK")}`;
 }
 export const rs = pkr;
 
@@ -11,21 +11,24 @@ export function img(url: string | null | undefined, fallback = "/images/dish-mut
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  pending: "Pending",
+  pending: "New",
   accepted: "Accepted",
-  preparing: "Preparing",
+  preparing: "Cooking",
   ready: "Ready",
-  dispatched: "Dispatched",
+  dispatched: "On the way",
   completed: "Completed",
   cancelled: "Cancelled",
 };
 
+/** The address often ends with the city already. */
+export const fullAddress = (b: { address: string; city: string }) => (b.address.toLowerCase().trim().endsWith(b.city.toLowerCase().trim()) ? b.address : `${b.address}, ${b.city}`);
+
 export const PAYMENT_LABEL: Record<string, string> = {
-  unpaid: "Unpaid",
-  receipt_submitted: "Receipt Submitted",
-  pending_verification: "Pending Verification",
-  verified: "Verified",
-  rejected: "Rejected",
+  unpaid: "Not paid",
+  receipt_submitted: "Receipt sent",
+  pending_verification: "Payment being checked",
+  verified: "Paid",
+  rejected: "Payment refused",
   refunded: "Refunded",
 };
 
@@ -76,8 +79,23 @@ export const STATUS_TONE: Record<string, string> = {
   unavailable: "bg-stone-200 text-stone-700 border-stone-300",
 };
 
+const DELIVERY_LABEL: Record<string, string> = { new: "New", ready_for_dispatch: "Ready to go", out_for_delivery: "On the way", delivered: "Delivered", failed: "Not delivered", no_show: "Did not come", seated: "Guests are here" };
+
+/** "2026-12-20" or a full time stamp, shown as "20 Dec 2026". */
+export const niceDate = (d: string | null | undefined) =>
+  d ? new Date(d.length === 10 ? `${d}T12:00:00+05:00` : d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Karachi" }) : "";
+export const niceMonth = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+/** A time stamp, shown as "20 Dec, 7:30 pm". */
+export const niceTime = (d: string) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Karachi" });
+/** "19:30" shown as "7:30 PM". */
+export function clock(t: string | null | undefined) {
+  const [h, m] = (t ?? "").split(":");
+  if (!m) return t ?? "";
+  return `${Number(h) % 12 || 12}:${m.slice(0, 2)} ${Number(h) < 12 ? "AM" : "PM"}`;
+}
+
 export function label(s: string): string {
-  return STATUS_LABEL[s] ?? PAYMENT_LABEL[s] ?? TYPE_LABEL[s] ?? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return STATUS_LABEL[s] ?? DELIVERY_LABEL[s] ?? PAYMENT_LABEL[s] ?? TYPE_LABEL[s] ?? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 /** Drinks and sides staff add to almost every order. Whole words, so "steak" is not "tea". */

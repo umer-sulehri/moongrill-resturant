@@ -274,7 +274,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
 
             <button
               onClick={() => setCartOpen(true)}
-              data-testid="button-cart"
+              aria-label="Your order" data-testid="button-cart"
               className={cn(
                 "relative h-10 w-10 grid place-items-center rounded-full border border-border bg-white text-foreground hover:border-primary transition-transform",
                 bump && "scale-110",
@@ -299,7 +299,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
               Order Online <ArrowRight className="h-4 w-4" />
             </Link>
 
-            <button className="lg:hidden p-1.5" onClick={() => setMobile((m) => !m)} data-testid="button-mobile-menu">
+            <button className="lg:hidden p-1.5" onClick={() => setMobile((m) => !m)} aria-label="Menu" aria-expanded={mobile} data-testid="button-mobile-menu">
               {mobile ? <X className="h-5 w-5" /> : <MenuIcon className="h-5 w-5" />}
             </button>
           </div>

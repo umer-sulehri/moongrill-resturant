@@ -1,23 +1,28 @@
-import { Card, CardContent } from '@/components/ui/card';
-import { AlertCircle } from 'lucide-react';
+import { Link, useLocation } from "wouter";
+import { SiteLayout, PageHead } from "@/components/site-layout";
+import { IN_DESKTOP_APP } from "@/lib/staff";
+
+const link = "rounded-full px-6 py-3 text-sm font-semibold";
 
 export default function NotFound() {
+  const [loc] = useLocation();
+  if (IN_DESKTOP_APP || loc.startsWith("/admin"))
+    return (
+      <div className="grid min-h-[100dvh] place-items-center p-4 text-center">
+        <div>
+          <h1 className="font-display text-4xl">This page does not exist</h1>
+          <Link href="/admin" className={`mt-6 inline-block bg-primary text-primary-foreground ${link}`}>Go to Home</Link>
+        </div>
+      </div>
+    );
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gray-50">
-      <Card className="w-full max-w-md mx-4">
-        <CardContent className="pt-6">
-          <div className="flex mb-4 gap-2">
-            <AlertCircle className="h-8 w-8 text-red-500" />
-            <h1 className="text-2xl font-bold text-gray-900">
-              404 Page Not Found
-            </h1>
-          </div>
-
-          <p className="mt-4 text-sm text-gray-600">
-            Did you forget to add the page to the router?
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+    <SiteLayout>
+      <PageHead eyebrow="Page not found" title="We could not find this page" sub="The link may be old or typed wrong." />
+      <div className="flex flex-wrap justify-center gap-3 px-4 py-12">
+        <Link href="/menu" className={`bg-primary text-primary-foreground ${link}`}>See the menu</Link>
+        <Link href="/track" className={`border ${link}`}>Track an order</Link>
+        <Link href="/" className={`border ${link}`}>Go to Home</Link>
+      </div>
+    </SiteLayout>
   );
 }

@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Check, Search, Clock, ChefHat, Package, Truck, CircleCheck, Receipt } from "lucide-react";
 import { SiteLayout, PageHead } from "@/components/site-layout";
 import { Pill } from "@/components/pill";
-import { pkr, METHOD_LABEL, TYPE_LABEL, advancePaid, leftToPay } from "@/lib/format";
+import { pkr, METHOD_LABEL, TYPE_LABEL, advancePaid, leftToPay, niceTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { recentOrders } from "@/lib/recent-orders";
 
@@ -22,7 +22,7 @@ export default function Track() {
   const steps = [
     { k: "pending", l: "Received", i: Receipt },
     { k: "accepted", l: "Accepted", i: Check },
-    { k: "preparing", l: "On the coals", i: ChefHat },
+    { k: "preparing", l: "Cooking", i: ChefHat },
     { k: "ready", l: "Ready", i: Package },
     ...(o?.orderType === "delivery" ? [{ k: "dispatched", l: "On the way", i: Truck }] : []),
     { k: "completed", l: "Enjoy", i: CircleCheck },
@@ -39,11 +39,11 @@ export default function Track() {
           <p className="rise mt-3 text-muted-foreground" style={{ animationDelay: "260ms" }}>Your order <b className="text-foreground font-mono" data-testid="text-order-number">{o.orderNumber}</b> is with {o.branchName}.</p>
         </section>
       ) : (
-        <PageHead eyebrow="Live tracking" title="Track your order" sub="Enter the order number from your confirmation." />
+        <PageHead eyebrow="Live tracking" title="Track your order" sub="Type the order number you got after ordering." />
       )}
       <div className="mx-auto max-w-4xl px-4 py-10">
         <form className="flex gap-2 max-w-md mx-auto mb-10" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/orders/${q.trim()}`); }}>
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MG-2612-AB23CD" className="h-11 rounded-full bg-card" data-testid="input-track" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Order number" placeholder="e.g. MG-2612-AB23CD" className="h-11 rounded-full bg-card" data-testid="input-track" />
           <Button type="submit" className="h-11 rounded-full px-5" data-testid="button-track"><Search className="h-4 w-4 mr-1" />Track</Button>
         </form>
         {!num && recentOrders().length > 0 && (
@@ -58,7 +58,7 @@ export default function Track() {
           <div className="space-y-6 rise">
             <div className="rounded-2xl border bg-card p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><p className="text-xs uppercase tracking-widest text-muted-foreground">Order</p><p className="font-mono text-2xl font-semibold">{o.orderNumber}</p><p className="text-sm text-muted-foreground">{o.branchName} · {TYPE_LABEL[o.orderType]} · {new Date(o.createdAt).toLocaleString()}</p></div>
+                <div><p className="text-xs uppercase tracking-widest text-muted-foreground">Order</p><p className="font-mono text-2xl font-semibold">{o.orderNumber}</p><p className="text-sm text-muted-foreground">{o.branchName} · {TYPE_LABEL[o.orderType]} · {niceTime(o.createdAt)}</p></div>
                 <div className="flex flex-col items-end gap-1.5"><Pill value={o.status} /><Pill value={o.paymentStatus} /></div>
               </div>
               {o.status === "cancelled" ? (

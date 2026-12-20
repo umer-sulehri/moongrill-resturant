@@ -1,6 +1,6 @@
 const API_BASE = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/api`;
 
-const OFFLINE = "Cannot reach the Moon Grill server. Check that it is running (pnpm dev), then try again.";
+const OFFLINE = "Cannot reach Moon Grill. Check the Wi-Fi and that the main computer is on, then try again.";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -12,7 +12,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || (res.status >= 500 ? OFFLINE : `Request failed (${res.status})`));
+    throw Object.assign(new Error(data?.error || (res.status >= 500 ? OFFLINE : `Request failed (${res.status})`)), { status: res.status });
   }
   return data as T;
 }

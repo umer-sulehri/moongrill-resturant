@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { CalendarCheck, Minus, Plus } from "lucide-react";
 import { SiteLayout, useCurrentBranch } from "@/components/site-layout";
 import { useStore } from "@/lib/store";
-import { errMsg } from "@/lib/format";
+import { errMsg, clock } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const SLOTS = ["12:30", "13:30", "14:30", "18:30", "19:30", "20:30", "21:30", "22:30"];
@@ -60,34 +60,34 @@ export default function Reservations() {
             <CalendarCheck className="h-14 w-14 text-primary mx-auto" />
             <p className="text-xs uppercase tracking-[0.3em] text-primary mt-6">Booked</p>
             <h2 className="font-display text-4xl mt-2">See you on {new Date(done.reservationDate).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</h2>
-            <p className="text-muted-foreground mt-3">{done.guestCount} guests at {done.timeSlot}, {done.branchName}</p>
+            <p className="text-muted-foreground mt-3">{done.guestCount} guests at {clock(done.timeSlot)}, {done.branchName}</p>
             <div className="mt-6 inline-block rounded-2xl border-2 border-dashed border-accent px-8 py-4"><p className="text-xs text-muted-foreground">Confirmation code</p><p className="font-mono text-3xl font-semibold tracking-wider" data-testid="text-reservation-code">{done.reservationCode}</p></div>
-            <p className="text-sm text-muted-foreground mt-4">Status: {done.status}</p>
+            <p className="text-sm text-muted-foreground mt-4">{done.status === "confirmed" ? "Your table is confirmed." : "We will call you to confirm."}</p>
             <Button variant="outline" className="mt-6 rounded-full" onClick={() => { setDone(null); setSlot(""); }}>Make another booking</Button>
           </div>
         ) : (
           <form onSubmit={submit} className="rounded-[2rem] border bg-card p-6 sm:p-10 space-y-6">
             <div className="grid sm:grid-cols-2 gap-4">
-              <div><Label>Date</Label><Input type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className="mt-1.5" data-testid="input-res-date" /></div>
+              <div><Label htmlFor="input-res-date">Date</Label><Input id="input-res-date" type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className="mt-1.5" data-testid="input-res-date" /></div>
               <div><Label>Guests</Label>
                 <div className="mt-1.5 flex items-center rounded-md border h-10">
-                  <button type="button" className="px-3" onClick={() => setGuests((g) => Math.max(1, g - 1))} data-testid="button-guests-dec"><Minus className="h-4 w-4" /></button>
+                  <button type="button" className="px-3" onClick={() => setGuests((g) => Math.max(1, g - 1))} aria-label="One guest less" data-testid="button-guests-dec"><Minus className="h-4 w-4" /></button>
                   <span className="flex-1 text-center font-semibold" data-testid="text-guests">{guests}</span>
-                  <button type="button" className="px-3" onClick={() => setGuests((g) => Math.min(30, g + 1))} data-testid="button-guests-inc"><Plus className="h-4 w-4" /></button>
+                  <button type="button" className="px-3" onClick={() => setGuests((g) => Math.min(30, g + 1))} aria-label="One guest more" data-testid="button-guests-inc"><Plus className="h-4 w-4" /></button>
                 </div>
               </div>
             </div>
             <div><Label>Time</Label>
-              <div className="mt-2 grid grid-cols-4 gap-2">{SLOTS.map((s) => <button type="button" key={s} disabled={passed(s)} onClick={() => setSlot(s)} data-testid={`button-slot-${s}`} className={cn("rounded-lg border py-2 text-sm transition-all disabled:opacity-30", slot === s ? "bg-primary text-primary-foreground border-primary" : "hover:border-primary")}>{s}</button>)}</div>
+              <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 gap-2">{SLOTS.map((s) => <button type="button" key={s} disabled={passed(s)} onClick={() => setSlot(s)} data-testid={`button-slot-${s}`} className={cn("rounded-lg border py-2 text-sm transition-all disabled:opacity-30", slot === s ? "bg-primary text-primary-foreground border-primary" : "hover:border-primary")}>{clock(s)}</button>)}</div>
             </div>
-            <div><Label>Seating preference</Label>
+            <div><Label>Where would you like to sit? (optional)</Label>
               <div className="mt-2 flex flex-wrap gap-2">{SEATING.map((s) => <button type="button" key={s} onClick={() => setSeat(seat === s ? "" : s)} className={cn("rounded-full border px-3 py-1.5 text-sm", seat === s ? "bg-accent border-accent" : "hover:border-accent")}>{s}</button>)}</div>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
-              <div><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} className="mt-1.5" data-testid="input-res-name" /></div>
-              <div><Label>Phone</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1.5" data-testid="input-res-phone" /></div>
-              <div className="sm:col-span-2"><Label>Email (optional)</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1.5" /></div>
-              <div className="sm:col-span-2"><Label>Special requests</Label><Textarea value={req} onChange={(e) => setReq(e.target.value)} placeholder="Birthday, high chair, anniversary..." className="mt-1.5" /></div>
+              <div><Label htmlFor="input-res-name">Name</Label><Input id="input-res-name" value={name} onChange={(e) => setName(e.target.value)} className="mt-1.5" data-testid="input-res-name" /></div>
+              <div><Label htmlFor="input-res-phone">Phone</Label><Input id="input-res-phone" value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1.5" data-testid="input-res-phone" /></div>
+              <div className="sm:col-span-2"><Label htmlFor="input-res-email">Email (optional)</Label><Input id="input-res-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1.5" data-testid="input-res-email" /></div>
+              <div className="sm:col-span-2"><Label htmlFor="input-res-note">Special requests (optional)</Label><Textarea id="input-res-note" value={req} onChange={(e) => setReq(e.target.value)} placeholder="Birthday, high chair, anniversary..." className="mt-1.5" data-testid="input-res-note" /></div>
             </div>
             {err && <p className="text-sm text-destructive">{err}</p>}
             <Button type="submit" disabled={create.isPending} className="w-full h-12 rounded-full text-base" data-testid="button-book">{create.isPending ? "Booking..." : "Confirm reservation"}</Button>

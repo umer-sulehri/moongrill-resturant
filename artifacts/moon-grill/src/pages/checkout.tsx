@@ -88,7 +88,7 @@ export default function Checkout() {
         if (r.valid) { setDiscount({ code: r.code ?? coupon.trim(), amount: r.discountAmount, msg: r.message }); toast({ title: "Coupon applied", description: r.message }); }
         else { setDiscount(null); toast({ title: "Coupon not valid", description: r.message, variant: "destructive" }); }
       },
-      onError: (e) => toast({ title: "Could not validate", description: errMsg(e), variant: "destructive" }),
+      onError: (e) => toast({ title: "Coupon not checked", description: errMsg(e), variant: "destructive" }),
     });
   }
 
@@ -98,7 +98,7 @@ export default function Checkout() {
     if (!branch.acceptingOrders) return setErr("This branch is not accepting orders right now.");
     if (!name.trim() || phone.replace(/\D/g, "").length < 10) return setErr("Please add your name and a full phone number, like 0300 1234567.");
     if (orderType === "delivery") {
-      if (!zone) return setErr("Choose your delivery zone.");
+      if (!zone) return setErr("Choose your delivery area.");
       if (!address.trim()) return setErr("Add your delivery address.");
       if (zoneObj && subtotal < zoneObj.minOrder) return setErr(`Minimum order for ${zoneObj.name} is ${pkr(zoneObj.minOrder)}.`);
     }
@@ -133,7 +133,7 @@ export default function Checkout() {
   if (!cart.length) {
     return (
       <SiteLayout>
-        <PageHead eyebrow="Checkout" title="Your table is empty" sub="Add something from the menu to begin your order." />
+        <PageHead eyebrow="Checkout" title="Your order is empty" sub="Add a dish from the menu first." />
         <div className="text-center mt-10"><Button className="rounded-full h-12 px-8" onClick={() => nav("/menu")} data-testid="button-go-menu">Open the menu</Button></div>
       </SiteLayout>
     );
@@ -161,25 +161,25 @@ export default function Checkout() {
               {orderType === "delivery" && (
                 <>
                   <div className="sm:col-span-2">
-                    <Label>Delivery zone</Label>
+                    <Label>Delivery area</Label>
                     <div className="mt-2 grid sm:grid-cols-2 gap-2">
                       {branch?.deliveryZones.map((z) => (
                         <button key={z.name} onClick={() => setZone(z.name)} data-testid={`button-zone-${z.name}`} className={cn("rounded-lg border px-3 py-2.5 text-left text-sm", zone === z.name ? "border-primary bg-primary/5" : "hover:bg-secondary/50")}>
                           <div className="font-medium">{z.name}</div>
-                          <div className="text-xs text-muted-foreground">Fee {pkr(z.fee)} · Min {pkr(z.minOrder)} · ~{z.estimatedMinutes} min</div>
+                          <div className="text-xs text-muted-foreground">Fee {pkr(z.fee)} · Smallest order {pkr(z.minOrder)} · ~{z.estimatedMinutes} min</div>
                         </button>
                       ))}
-                      {!branch?.deliveryZones.length && <p className="text-sm text-muted-foreground">No delivery zones configured.</p>}
+                      {!branch?.deliveryZones.length && <p className="text-sm text-muted-foreground">This branch does not deliver yet. Choose Takeaway.</p>}
                     </div>
                   </div>
-                  <div className="sm:col-span-2"><Label>Address</Label><Textarea className="mt-1.5" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, landmark" data-testid="input-address" /></div>
+                  <div className="sm:col-span-2"><Label htmlFor="input-address">Address</Label><Textarea id="input-address" className="mt-1.5" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, landmark" data-testid="input-address" /></div>
                 </>
               )}
               {orderType === "pickup" && (
-                <div><Label>Pickup time (optional)</Label><Input type="time" className="mt-1.5" value={pickupTime} onChange={(e) => setPickupTime(e.target.value)} data-testid="input-pickup-time" /><p className="text-xs text-muted-foreground mt-1">Collect from {branch?.address}</p></div>
+                <div><Label htmlFor="input-pickup-time">Pickup time (optional)</Label><Input id="input-pickup-time" type="time" className="mt-1.5" value={pickupTime} onChange={(e) => setPickupTime(e.target.value)} data-testid="input-pickup-time" /><p className="text-xs text-muted-foreground mt-1">Collect from {branch?.address}</p></div>
               )}
               {orderType === "dine_in" && (
-                <div><Label>Table number (optional)</Label><Input className="mt-1.5" value={table} onChange={(e) => setTable(e.target.value)} placeholder="Leave empty for walk-in" data-testid="input-table" /></div>
+                <div><Label htmlFor="input-table">Table number (optional)</Label><Input id="input-table" className="mt-1.5" value={table} onChange={(e) => setTable(e.target.value)} placeholder="Leave empty for walk-in" data-testid="input-table" /></div>
               )}
             </div>
           </section>
@@ -187,10 +187,10 @@ export default function Checkout() {
           <section className={sectionCls}>
             {step(2, "Your details")}
             <div className="grid sm:grid-cols-2 gap-4">
-              <div><Label>Full name</Label><Input className="mt-1.5" value={name} onChange={(e) => setName(e.target.value)} data-testid="input-name" /></div>
-              <div><Label>Phone</Label><Input className="mt-1.5" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03xx xxxxxxx" data-testid="input-phone" /></div>
-              <div className="sm:col-span-2"><Label>Email (optional)</Label><Input type="email" className="mt-1.5" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="input-email" /></div>
-              <div className="sm:col-span-2"><Label>Notes for the kitchen (optional)</Label><Textarea className="mt-1.5" value={notes} onChange={(e) => setNotes(e.target.value)} data-testid="input-notes" /></div>
+              <div><Label htmlFor="input-name">Full name</Label><Input id="input-name" className="mt-1.5" value={name} onChange={(e) => setName(e.target.value)} data-testid="input-name" /></div>
+              <div><Label htmlFor="input-phone">Phone</Label><Input id="input-phone" className="mt-1.5" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03xx xxxxxxx" data-testid="input-phone" /></div>
+              <div className="sm:col-span-2"><Label htmlFor="input-email">Email (optional)</Label><Input id="input-email" type="email" className="mt-1.5" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="input-email" /></div>
+              <div className="sm:col-span-2"><Label htmlFor="input-notes">Notes for the kitchen (optional)</Label><Textarea id="input-notes" className="mt-1.5" value={notes} onChange={(e) => setNotes(e.target.value)} data-testid="input-notes" /></div>
             </div>
           </section>
 
@@ -202,7 +202,7 @@ export default function Checkout() {
                   <p.i className="h-5 w-5 text-primary" /><span className="font-medium">{p.l}</span>{payment === p.v && <Check className="ml-auto h-4 w-4 text-primary" />}
                 </button>
               ))}
-              {!pays.length && <p className="text-sm text-muted-foreground">No payment methods available for this order type.</p>}
+              {!pays.length && <p className="text-sm text-muted-foreground">No way to pay here yet. Please call the branch.</p>}
             </div>
             {payment === "bank_transfer" && pc && (
               <div className="mt-5 rounded-xl bg-secondary/60 p-5 text-sm grid sm:grid-cols-2 gap-3 rise">
@@ -226,7 +226,7 @@ export default function Checkout() {
                   <span className="text-sm truncate">{uploading ? "Uploading..." : receiptUrl ? receiptName : "Upload payment receipt"}</span>
                   <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} data-testid="input-receipt" />
                 </label>
-                <div><Label>Transaction ref (optional)</Label><Input className="mt-1.5" value={txRef} onChange={(e) => setTxRef(e.target.value)} data-testid="input-txref" /></div>
+                <div><Label htmlFor="input-txref">Transfer number (optional)</Label><Input id="input-txref" className="mt-1.5" value={txRef} onChange={(e) => setTxRef(e.target.value)} data-testid="input-txref" /></div>
               </div>
             )}
           </section>
@@ -242,10 +242,10 @@ export default function Checkout() {
                   <div className="flex justify-between text-sm"><span className="font-medium truncate">{l.name}</span><span>{pkr(l.unitPrice * l.quantity)}</span></div>
                   <p className="text-xs text-muted-foreground truncate">{[l.variantName, ...l.addonLabels].filter(Boolean).join(" · ")}</p>
                   <div className="flex items-center gap-2 mt-1">
-                    <button onClick={() => setQty(l.key, l.quantity - 1)} className="h-6 w-6 rounded-full border grid place-items-center" data-testid={`button-co-dec-${l.key}`}><Minus className="h-3 w-3" /></button>
+                    <button onClick={() => setQty(l.key, l.quantity - 1)} aria-label={`One less ${l.name}`} className="h-8 w-8 rounded-full border grid place-items-center" data-testid={`button-co-dec-${l.key}`}><Minus className="h-3 w-3" /></button>
                     <span className="text-sm tabular-nums">{l.quantity}</span>
-                    <button onClick={() => setQty(l.key, l.quantity + 1)} className="h-6 w-6 rounded-full border grid place-items-center" data-testid={`button-co-inc-${l.key}`}><Plus className="h-3 w-3" /></button>
-                    <button onClick={() => removeLine(l.key)} className="ml-auto text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button onClick={() => setQty(l.key, l.quantity + 1)} aria-label={`One more ${l.name}`} className="h-8 w-8 rounded-full border grid place-items-center" data-testid={`button-co-inc-${l.key}`}><Plus className="h-3 w-3" /></button>
+                    <button aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.key)} className="ml-auto p-2 text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                 </div>
               </div>
@@ -253,7 +253,7 @@ export default function Checkout() {
           </div>
           <div className="p-4 border-t">
             <div className="flex gap-2">
-              <div className="relative flex-1"><Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} placeholder="Coupon code" className="pl-9" data-testid="input-coupon" /></div>
+              <div className="relative flex-1"><Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} aria-label="Coupon code" placeholder="Coupon code" className="pl-9" data-testid="input-coupon" /></div>
               <Button variant="outline" onClick={applyCoupon} disabled={validate.isPending} data-testid="button-apply-coupon">{validate.isPending ? "..." : "Apply"}</Button>
             </div>
             {discount && <p className="text-xs text-emerald-700 mt-2">{discount.code}: {discount.msg} <button className="underline ml-1" onClick={() => setDiscount(null)}>remove</button></p>}

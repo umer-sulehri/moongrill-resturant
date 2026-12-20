@@ -33,7 +33,7 @@ const RolesPage = lazy(() => import('@/pages/admin/roles'));
 const DesktopPage = lazy(() => import('@/pages/admin/desktop'));
 const BillingPage = lazy(() => import('@/pages/admin/billing'));
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, refetchOnWindowFocus: false } } });
+const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, retry: (n, e) => n < 2 && !((e as { status?: number }).status! < 500), refetchOnWindowFocus: false } } });
 
 function Router() {
   return (
