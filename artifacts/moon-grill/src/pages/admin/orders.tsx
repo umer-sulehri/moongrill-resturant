@@ -108,7 +108,7 @@ function AddItemsModal({
             onUpdated();
             onClose();
           },
-          onError: (e) => toast({ title: "Failed to attach take away", description: errMsg(e), variant: "destructive" }),
+          onError: (e) => toast({ title: "Takeaway not added", description: errMsg(e), variant: "destructive" }),
         },
       );
     } else {
@@ -156,7 +156,7 @@ function AddItemsModal({
             onClick={() => setMode("dine_in")}
             className={cn("rounded-lg border p-2.5 text-left text-xs transition-colors", mode === "dine_in" ? "bg-primary text-primary-foreground border-primary" : "bg-background hover:bg-muted")}
           >
-            <p className="font-bold">Add Dine-In Items</p>
+            <p className="font-bold">Add to this table</p>
             <p className={cn("text-[11px] mt-0.5", mode === "dine_in" ? "text-primary-foreground/85" : "text-muted-foreground")}>
               Appends directly to this order &amp; bill
             </p>
@@ -166,7 +166,7 @@ function AddItemsModal({
             onClick={() => setMode("takeaway_same_bill")}
             className={cn("rounded-lg border p-2.5 text-left text-xs transition-colors", mode === "takeaway_same_bill" ? "bg-amber-600 text-white border-amber-600" : "bg-background hover:bg-muted")}
           >
-            <p className="font-bold">Take Away (Same Bill)</p>
+            <p className="font-bold">Takeaway on the same bill</p>
             <p className={cn("text-[11px] mt-0.5", mode === "takeaway_same_bill" ? "text-amber-50" : "text-muted-foreground")}>
               Pack as parcel on this table&apos;s bill
             </p>
@@ -176,7 +176,7 @@ function AddItemsModal({
             onClick={() => setMode("takeaway_separate")}
             className={cn("rounded-lg border p-2.5 text-left text-xs transition-colors", mode === "takeaway_separate" ? "bg-amber-600 text-white border-amber-600" : "bg-background hover:bg-muted")}
           >
-            <p className="font-bold">Attached Take Away Order</p>
+            <p className="font-bold">Takeaway for this table</p>
             <p className={cn("text-[11px] mt-0.5", mode === "takeaway_separate" ? "text-amber-50" : "text-muted-foreground")}>
               Separate Take Away ticket linked to Table {order.tableNumber ?? "order"}
             </p>
@@ -194,7 +194,7 @@ function AddItemsModal({
             {isLoading && <Skeleton className="h-32" />}
             {!search.trim() && selectedCat === null ? (
               <div className="space-y-1.5">
-                <p className="text-[11px] font-bold text-primary uppercase tracking-wider px-1">1. Choose Category</p>
+                <p className="text-[11px] font-bold text-primary uppercase tracking-wider px-1">Choose a part of the menu</p>
                 {(menu?.categories ?? []).map((c) => {
                   const count = (menu?.items ?? []).filter((i) => i.categoryId === c.id && i.isAvailable).length;
                   return (
@@ -236,7 +236,7 @@ function AddItemsModal({
             )}
             {quickDrinkExtras.length > 0 && (
               <div className="pt-2 border-t">
-                <p className="text-[10px] font-bold uppercase text-muted-foreground mb-1.5">Quick Cold Drinks &amp; Extras</p>
+                <p className="text-[10px] font-bold uppercase text-muted-foreground mb-1.5">Drinks and extras</p>
                 <div className="flex flex-wrap gap-1.5">
                   {quickDrinkExtras.map((ex) => (
                     <button
@@ -312,7 +312,7 @@ function AddItemsModal({
 
         <div className="pt-3 border-t flex items-center justify-between gap-3">
           <div className="text-xs">
-            <span className="text-muted-foreground">Added Amount: </span>
+            <span className="text-muted-foreground">Added: </span>
             <strong className="font-mono text-base text-primary">{pkr(addedTotal)}</strong>
           </div>
           <div className="flex gap-2">
@@ -364,11 +364,11 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
   };
   const setStatus = (status?: OrderStatusUpdateStatus) => upd.mutate({ id, data: { ...(status ? { status } : {}), internalNotes: notes || null, assignedStaff: staff || null } }, {
     onSuccess: (r) => { refresh(r); toast({ title: status ? `Order ${label(status)}` : "Order saved" }); },
-    onError: (e) => toast({ title: "Update failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
   const setPay = (paymentStatus: OrderPaymentUpdatePaymentStatus) => pay.mutate({ id, data: { paymentStatus, paymentVerificationNote: payNote || null } }, {
     onSuccess: (r) => { refresh(r); toast({ title: `Payment ${label(paymentStatus)}` }); },
-    onError: (e) => toast({ title: "Update failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
 
   return (
@@ -392,7 +392,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   {o.status === "pending" && <Button size="sm" onClick={() => setStatus("accepted")} data-testid="button-accept"><Check className="h-4 w-4 mr-1" />Accept</Button>}
                   {o.status === "pending" && <Button size="sm" variant="destructive" onClick={() => setStatus("cancelled")} data-testid="button-reject"><X className="h-4 w-4 mr-1" />Reject</Button>}
                   {o.status !== "pending" && NEXT[o.status] && <Button size="sm" onClick={() => setStatus(NEXT[o.status]!)} data-testid="button-advance">Mark {label(NEXT[o.status]!)} <ArrowRight className="h-4 w-4 ml-1" /></Button>}
-                  {o.orderType === "delivery" && o.status === "ready" && <Button size="sm" variant="outline" onClick={() => setStatus("dispatched")} data-testid="button-dispatch">Dispatch</Button>}
+                  {o.orderType === "delivery" && o.status === "ready" && <Button size="sm" variant="outline" onClick={() => setStatus("dispatched")} data-testid="button-dispatch">Send</Button>}
                   {!["cancelled", "completed"].includes(o.status) && (
                     <>
                       <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-primary/10" onClick={() => setAddModalMode("dine_in")} data-testid="button-add-order-items">
@@ -411,7 +411,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                 <div className="grid grid-cols-2 gap-3 text-sm">
                   <div><p className="text-xs text-muted-foreground">Customer</p><p className="font-medium">{o.customerName}</p><p>{o.customerPhone}</p>{o.customerEmail && <p className="text-xs">{o.customerEmail}</p>}</div>
                   <div>{o.deliveryAddress && <><p className="text-xs text-muted-foreground">Delivery</p><p>{o.deliveryAddress}</p><p className="text-xs">{o.deliveryZone}</p></>}
-                    {o.tableNumber && <><p className="text-xs text-muted-foreground">Attached Table</p><p className="font-semibold text-primary">{o.tableNumber}</p></>}
+                    {o.tableNumber && <><p className="text-xs text-muted-foreground">Table</p><p className="font-semibold text-primary">{o.tableNumber}</p></>}
                     {o.pickupTime && <><p className="text-xs text-muted-foreground">Pickup</p><p>{o.pickupTime}</p></>}</div>
                 </div>
                 {o.customerNotes && <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm">Note: {o.customerNotes}</p>}
@@ -461,15 +461,15 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                   <Textarea placeholder="Note about the payment (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" />
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setPay("verified")} disabled={pay.isPending} data-testid="button-verify-pay"><Check className="h-4 w-4 mr-1" />{["bank_transfer", "qr_payment"].includes(o.paymentMethod) ? "Payment received" : "Mark as paid"}</Button>
-                    <Button size="sm" variant="outline" onClick={() => setPay("pending_verification")} disabled={pay.isPending}>Mark pending</Button>
+                    <Button size="sm" variant="outline" onClick={() => setPay("pending_verification")} disabled={pay.isPending}>Check later</Button>
                     <Button size="sm" variant="outline" className="text-destructive" onClick={() => setPay("rejected")} disabled={pay.isPending} data-testid="button-reject-pay"><X className="h-4 w-4 mr-1" />Reject</Button>
                     <Button size="sm" variant="outline" onClick={() => setPay("refunded")} disabled={pay.isPending} data-testid="button-refund"><RotateCcw className="h-4 w-4 mr-1" />Refund</Button>
                   </div>
                 </div>
                 <div className="rounded-xl border bg-card p-4 space-y-3 no-print">
-                  <p className="font-semibold text-sm">Internal</p>
-                  <Input placeholder="Assigned staff / rider" value={staff} onChange={(e) => setStaff(e.target.value)} data-testid="input-staff" />
-                  <Textarea placeholder="Internal notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} data-testid="input-internal-notes" />
+                  <p className="font-semibold text-sm">For staff only</p>
+                  <Input placeholder="Who is handling it" value={staff} onChange={(e) => setStaff(e.target.value)} data-testid="input-staff" />
+                  <Textarea placeholder="Note for staff" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} data-testid="input-internal-notes" />
                   <Button size="sm" variant="outline" onClick={() => setStatus()} disabled={upd.isPending} data-testid="button-save-internal">Save notes</Button>
                 </div>
               </div>
@@ -512,11 +512,11 @@ export default function AdminOrders() {
       </div>
       <div className="rounded-xl border bg-card overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="bg-secondary/50 text-xs text-muted-foreground"><tr className="text-left"><th className="px-4 py-2.5 font-medium">Order</th><th className="font-medium">Customer</th><th className="font-medium">Branch</th><th className="font-medium">Type &amp; Table</th><th className="font-medium">Status</th><th className="font-medium">Payment</th><th className="font-medium text-right pr-4">Total</th></tr></thead>
+          <thead className="bg-secondary/50 text-xs text-muted-foreground"><tr className="text-left"><th className="px-4 py-2.5 font-medium">Order</th><th className="font-medium">Customer</th><th className="font-medium">Branch</th><th className="font-medium">Type and table</th><th className="font-medium">Status</th><th className="font-medium">Payment</th><th className="font-medium text-right pr-4">Total</th></tr></thead>
           <tbody className="divide-y">
             {isLoading && Array.from({ length: 6 }).map((_, k) => <tr key={k}><td colSpan={7} className="p-2"><Skeleton className="h-8" /></td></tr>)}
-            {isError && <tr><td colSpan={7} className="p-8 text-center">Failed to load. <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button></td></tr>}
-            {data?.length === 0 && <tr><td colSpan={7} className="p-12 text-center text-muted-foreground">No orders match these filters.</td></tr>}
+            {isError && <tr><td colSpan={7} className="p-8 text-center">Orders did not load. <Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button></td></tr>}
+            {data?.length === 0 && <tr><td colSpan={7} className="p-12 text-center text-muted-foreground">No orders found.</td></tr>}
             {data?.map((o) => (
               <tr key={o.id} onClick={() => setOpenId(o.id)} className="cursor-pointer hover:bg-secondary/40 transition-colors" data-testid={`row-order-${o.id}`}>
                 <td className="px-4 py-2.5"><p className="font-semibold">{orderLabel(o)}</p>{o.dailyNumber || o.tableNumber ? <p className="font-mono text-[11px] text-muted-foreground">{o.orderNumber}</p> : null}<p className="text-[11px] text-muted-foreground">{["completed", "cancelled"].includes(o.status) ? "" : `${ago(o.createdAt)} · `}{new Date(o.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {o.channel}</p></td>

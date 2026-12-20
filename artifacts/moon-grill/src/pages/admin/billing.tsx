@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
 import { erpApi, type OrderBillRecord, type BillingResponse } from "@/lib/erp-api";
-import { orderLabel, rs } from "@/lib/format";
+import { orderLabel, rs, niceTime, payLabel, TYPE_LABEL } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { ReceiptDialog, billReceipt } from "@/components/receipt";
 import { Receipt, Printer, CheckCircle2, X } from "lucide-react";
@@ -72,7 +72,7 @@ export default function BillingPage() {
       qc.invalidateQueries({ queryKey: ["erp", "billing"] });
       setBillOrder(null);
       setActiveBill(created);
-      toast({ title: `Bill ${created.billNumber} generated` });
+      toast({ title: `Bill ${created.billNumber} made` });
     },
     onError: (e: Error) => toast({ title: "Could not generate bill", description: e.message, variant: "destructive" }),
   });
@@ -94,21 +94,21 @@ export default function BillingPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="rounded-xl border bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Generated Bills</span>
+            <span>Bills made</span>
             <Receipt className="h-4 w-4 text-primary" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold">{summary?.totalBills ?? 0}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Total Billed</p>
+          <p className="text-xs text-muted-foreground">Total of bills</p>
           <p className="mt-2 font-mono text-2xl font-semibold">{rs(summary?.totalBilled ?? 0)}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Collected / Paid</p>
+          <p className="text-xs text-muted-foreground">Money received</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-emerald-700">{rs(summary?.totalPaid ?? 0)}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Unpaid Bills</p>
+          <p className="text-xs text-muted-foreground">Not paid yet</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-amber-700">{summary?.unpaidCount ?? 0}</p>
         </div>
       </div>
@@ -119,30 +119,30 @@ export default function BillingPage() {
           onClick={() => setTab("orders")}
           className={`rounded-lg px-3.5 py-2 text-xs font-medium border ${tab === "orders" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}
         >
-          Orders Ready for Billing ({data?.billableOrders.length ?? 0})
+          Orders ({data?.billableOrders.length ?? 0})
         </button>
         <button
           onClick={() => setTab("bills")}
           className={`rounded-lg px-3.5 py-2 text-xs font-medium border ${tab === "bills" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}
         >
-          Generated Bills & Receipts ({data?.bills.length ?? 0})
+          Bills made ({data?.bills.length ?? 0})
         </button>
       </div>
 
       {isLoading ? (
-        <div className="p-10 text-center text-muted-foreground">Loading billing records...</div>
+        <div className="p-10 text-center text-muted-foreground">Loading bills...</div>
       ) : tab === "orders" ? (
-        <Panel title="Generate Official Bill from Any Order">
+        <Panel title="Orders that need a bill">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-muted/50 text-muted-foreground border-b">
                 <tr>
-                  <th className="px-4 py-3">Order #</th>
-                  <th className="px-4 py-3">Customer / Table</th>
-                  <th className="px-4 py-3">Type & Branch</th>
+                  <th className="px-4 py-3">Order</th>
+                  <th className="px-4 py-3">Guest</th>
+                  <th className="px-4 py-3">Type and branch</th>
                   <th className="px-4 py-3">Items</th>
                   <th className="px-4 py-3">Order Total</th>
-                  <th className="px-4 py-3">Bill Status</th>
+                  <th className="px-4 py-3">Bill</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
@@ -159,7 +159,7 @@ export default function BillingPage() {
                         </p>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="capitalize font-medium">{o.orderType.replace("_", " ")}</span>
+                        <span className="font-medium">{TYPE_LABEL[o.orderType] ?? o.orderType}</span>
                         <span className="block text-[11px] text-muted-foreground">{o.branchName}</span>
                       </td>
                       <td className="px-4 py-3">
@@ -177,7 +177,7 @@ export default function BillingPage() {
                             {o.billNumber}
                           </span>
                         ) : (
-                          <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[11px]">Not Billed</span>
+                          <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[11px]">No bill yet</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -186,14 +186,14 @@ export default function BillingPage() {
                             onClick={() => setActiveBill(existingBill)}
                             className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium hover:border-primary hover:text-primary"
                           >
-                            <Printer className="h-3.5 w-3.5" /> View / Print Bill
+                            <Printer className="h-3.5 w-3.5" /> See or print
                           </button>
                         ) : (
                           <button
                             onClick={() => openBillBuilder(o)}
                             className="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-[11px] font-medium hover:opacity-90"
                           >
-                            <Receipt className="h-3.5 w-3.5" /> Generate Bill
+                            <Receipt className="h-3.5 w-3.5" /> Make bill
                           </button>
                         )}
                       </td>
@@ -205,15 +205,15 @@ export default function BillingPage() {
           </div>
         </Panel>
       ) : (
-        <Panel title="Generated Bills & Tax Invoices">
+        <Panel title="Bills you made">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-muted/50 text-muted-foreground border-b">
                 <tr>
-                  <th className="px-4 py-3">Bill #</th>
-                  <th className="px-4 py-3">Order # / Date</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Grand Total</th>
+                  <th className="px-4 py-3">Bill number</th>
+                  <th className="px-4 py-3">Order and time</th>
+                  <th className="px-4 py-3">Guest</th>
+                  <th className="px-4 py-3">Total</th>
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -224,13 +224,13 @@ export default function BillingPage() {
                     <td className="px-4 py-3 font-mono font-semibold text-primary">{b.billNumber}</td>
                     <td className="px-4 py-3 font-mono text-muted-foreground">
                       {b.orderNumber}
-                      <span className="block text-[10px]">{b.createdAt.slice(0, 16).replace("T", " ")}</span>
+                      <span className="block text-[10px]">{niceTime(b.createdAt)}</span>
                     </td>
                     <td className="px-4 py-3 font-medium">{b.customerName}</td>
                     <td className="px-4 py-3 font-mono font-semibold">{rs(b.grandTotal)}</td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${b.paymentStatus === "paid" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                        {b.paymentStatus} · {b.paymentMethod}
+                        {b.paymentStatus === "paid" ? "Paid" : "Not paid"} · {payLabel(b.paymentMethod)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -240,7 +240,7 @@ export default function BillingPage() {
                             onClick={() => settleBill.mutate(b)}
                             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-medium"
                           >
-                            <CheckCircle2 className="h-3 w-3" /> Mark Paid
+                            <CheckCircle2 className="h-3 w-3" /> Take payment
                           </button>
                         )}
                         <button
@@ -268,7 +268,7 @@ export default function BillingPage() {
                 <h3 className="font-display text-2xl">Bill for {billOrder.orderNumber}</h3>
                 <p className="text-xs text-muted-foreground">{billOrder.customerName} · {billOrder.branchName}</p>
               </div>
-              <button onClick={() => setBillOrder(null)}><X className="h-5 w-5" /></button>
+              <button aria-label="Close" onClick={() => setBillOrder(null)}><X className="h-5 w-5" /></button>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -277,24 +277,24 @@ export default function BillingPage() {
                 <input type="number" value={form.discountAmount} onChange={(e) => setForm({ ...form, discountAmount: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
               <div>
-                <label className="block mb-1 font-medium">Tax / GST (%)</label>
+                <label className="block mb-1 font-medium">Tax (%)</label>
                 <input type="number" value={form.taxPercent} onChange={(e) => setForm({ ...form, taxPercent: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
               <div>
-                <label className="block mb-1 font-medium">Service Charge (Rs.)</label>
+                <label className="block mb-1 font-medium">Service charge (Rs.)</label>
                 <input type="number" value={form.serviceCharge} onChange={(e) => setForm({ ...form, serviceCharge: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
               </div>
               <div>
-                <label className="block mb-1 font-medium">Payment Method</label>
+                <label className="block mb-1 font-medium">How did they pay?</label>
                 <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                   <option value="cash">Cash</option>
-                  <option value="card">Card / POS</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="qr_payment">QR / Mobile Wallet</option>
+                  <option value="card">Card</option>
+                  <option value="bank_transfer">Bank transfer</option>
+                  <option value="qr_payment">QR</option>
                 </select>
               </div>
               <div>
-                <label className="block mb-1 font-medium">Payment Status</label>
+                <label className="block mb-1 font-medium">When do they pay?</label>
                 <select value={form.paymentStatus} onChange={(e) => setForm({ ...form, paymentStatus: e.target.value as "paid" | "unpaid" })} className="w-full rounded-lg border px-3 py-2 bg-background">
                   <option value="paid">Paid now</option>
                   <option value="unpaid">Pay later</option>
@@ -317,18 +317,18 @@ export default function BillingPage() {
               <div className="flex justify-between"><span>Subtotal</span><span>{rs(previewSubtotal)}</span></div>
               {previewDiscount > 0 && <div className="flex justify-between text-rose-700"><span>Discount</span><span>-{rs(previewDiscount)}</span></div>}
               {previewTax > 0 && <div className="flex justify-between"><span>GST / Tax ({form.taxPercent}%)</span><span>{rs(previewTax)}</span></div>}
-              {previewService > 0 && <div className="flex justify-between"><span>Service Charge</span><span>{rs(previewService)}</span></div>}
-              {previewDelivery > 0 && <div className="flex justify-between"><span>Delivery Fee</span><span>{rs(previewDelivery)}</span></div>}
+              {previewService > 0 && <div className="flex justify-between"><span>Service charge</span><span>{rs(previewService)}</span></div>}
+              {previewDelivery > 0 && <div className="flex justify-between"><span>Delivery fee</span><span>{rs(previewDelivery)}</span></div>}
                 {billOrder.extraCharges?.map((c, i) => <div key={i} className="flex justify-between"><span>{c.name}</span><span>{rs(c.amount)}</span></div>)}
               <div className="flex justify-between border-t pt-2 text-base font-bold text-primary">
-                <span>Grand Total</span>
+                <span>Total</span>
                 <span>{rs(previewGrandTotal)}</span>
               </div>
               {previewAdvance > 0 && <div className="flex justify-between text-emerald-700"><span>Advance paid</span><span>-{rs(previewAdvance)}</span></div>}
               {previewAdvance > 0 && <div className="flex justify-between font-bold"><span>Left to pay</span><span>{rs(previewDue)}</span></div>}
               {form.paymentStatus === "paid" && previewChange > 0 && (
                 <div className="flex justify-between text-emerald-700 font-semibold">
-                  <span>Change Due</span>
+                  <span>Change to give back</span>
                   <span>{rs(previewChange)}</span>
                 </div>
               )}
@@ -341,7 +341,7 @@ export default function BillingPage() {
                 onClick={() => generateBill.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50"
               >
-                <Receipt className="h-3.5 w-3.5" /> {generateBill.isPending ? "Generating..." : "Generate & Preview Bill"}
+                <Receipt className="h-3.5 w-3.5" /> {generateBill.isPending ? "Saving..." : "Make and see bill"}
               </button>
             </div>
           </div>

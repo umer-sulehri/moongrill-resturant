@@ -12,19 +12,19 @@ import { Link } from "wouter";
 import { useStaff } from "@/lib/staff";
 import { useAdminScope } from "@/lib/store";
 import { opsApi, type DeliveryRider } from "@/lib/ops-api";
-import { pkr, errMsg, label, orderLabel, advancePaid } from "@/lib/format";
+import { METHOD_LABEL, niceTime, pkr, errMsg, label, orderLabel, advancePaid } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
 const ORDER_FILTERS = [
-  { id: "all", label: "All Orders" },
+  { id: "all", label: "All" },
   { id: "new", label: "New" },
-  { id: "confirmed", label: "Confirmed" },
-  { id: "preparing", label: "Preparing" },
-  { id: "ready_for_dispatch", label: "Ready for Dispatch" },
-  { id: "out_for_delivery", label: "Out for Delivery" },
-  { id: "delivered", label: "Completed" },
-  { id: "failed", label: "Failed / Cancelled" },
+  { id: "confirmed", label: "Accepted" },
+  { id: "preparing", label: "Cooking" },
+  { id: "ready_for_dispatch", label: "Ready to go" },
+  { id: "out_for_delivery", label: "On the way" },
+  { id: "delivered", label: "Delivered" },
+  { id: "failed", label: "Not delivered" },
 ];
 
 export default function DeliveryPage() {
@@ -56,21 +56,21 @@ export default function DeliveryPage() {
   const updOrder = useMutation({
     mutationFn: ({ id, body }: { id: number; body: Record<string, unknown> }) => opsApi.updateDeliveryOrder(id, body),
     onSuccess: () => { inv(); toast({ title: "Delivery updated" }); },
-    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
 
   const saveRider = useMutation({
     mutationFn: (r: Partial<DeliveryRider>) =>
       r.id ? opsApi.updateRider(r.id, r) : opsApi.createRider({ ...r, branchId: branchId ?? 1 }),
     onSuccess: () => { inv(); setRiderModal(null); toast({ title: "Rider saved" }); },
-    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
 
   const recordHandover = useMutation({
     mutationFn: (body: { riderId: number; orderIds: number[]; expectedAmount: number; handedOverAmount: number; notes?: string }) =>
       opsApi.recordHandover(body),
     onSuccess: () => { inv(); setHandoverRiderId(0); setHandedOverAmount(""); setHandoverNotes(""); toast({ title: "Cash received" }); },
-    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
 
   const normStatus = (o: Record<string, any>) => {
@@ -104,11 +104,11 @@ export default function DeliveryPage() {
     <AdminLayout title="Delivery">
       <Tabs defaultValue="dashboard">
         <TabsList className="mb-4 bg-card border flex-wrap h-auto">
-          <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
-          <TabsTrigger value="orders">Delivery Orders ({orders.length})</TabsTrigger>
+          <TabsTrigger value="dashboard">Today</TabsTrigger>
+          <TabsTrigger value="orders">Deliveries ({orders.length})</TabsTrigger>
           <TabsTrigger value="riders">Riders ({riders.length})</TabsTrigger>
-          <TabsTrigger value="zones">Zones ({zones.length})</TabsTrigger>
-          <TabsTrigger value="cash">Cash &amp; COD</TabsTrigger>
+          <TabsTrigger value="zones">Areas ({zones.length})</TabsTrigger>
+          <TabsTrigger value="cash">Cash from riders</TabsTrigger>
           <TabsTrigger value="reports">Reports</TabsTrigger>
         </TabsList>
 
@@ -116,12 +116,12 @@ export default function DeliveryPage() {
         <TabsContent value="dashboard" className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
-              { label: "Orders Today", val: summary.totalToday ?? 0, cls: "" },
-              { label: "Pending", val: summary.pending ?? 0, cls: "text-amber-700" },
-              { label: "Preparing", val: summary.preparing ?? 0, cls: "text-sky-700" },
-              { label: "Active Riders", val: summary.activeRiders ?? 0, cls: "text-emerald-700" },
-              { label: "Completed", val: summary.completed ?? 0, cls: "text-emerald-700" },
-              { label: "Failed / Cancelled", val: summary.failed ?? 0, cls: "text-rose-700" },
+              { label: "Deliveries today", val: summary.totalToday ?? 0, cls: "" },
+              { label: "New", val: summary.pending ?? 0, cls: "text-amber-700" },
+              { label: "Cooking", val: summary.preparing ?? 0, cls: "text-sky-700" },
+              { label: "Riders working", val: summary.activeRiders ?? 0, cls: "text-emerald-700" },
+              { label: "Delivered", val: summary.completed ?? 0, cls: "text-emerald-700" },
+              { label: "Not delivered", val: summary.failed ?? 0, cls: "text-rose-700" },
             ].map((k) => (
               <div key={k.label} className="rounded-xl border bg-card p-4">
                 <p className="text-xs text-muted-foreground">{k.label}</p>
@@ -130,7 +130,7 @@ export default function DeliveryPage() {
             ))}
           </div>
           <div className="grid lg:grid-cols-2 gap-4">
-            <Panel title="Active Dispatch Queue">
+            <Panel title="Deliveries to send now">
               <div className="divide-y">
                 {orders.filter((o) => !["completed", "cancelled"].includes(o.status)).slice(0, 8).map((o) => (
                   <div key={o.id} className="px-4 py-3 flex items-center justify-between gap-2 text-xs">
@@ -145,22 +145,22 @@ export default function DeliveryPage() {
                   </div>
                 ))}
                 {orders.filter((o) => !["completed", "cancelled"].includes(o.status)).length === 0 && (
-                  <p className="p-6 text-center text-sm text-muted-foreground">No active delivery orders.</p>
+                  <p className="p-6 text-center text-sm text-muted-foreground">No deliveries waiting.</p>
                 )}
               </div>
             </Panel>
-            <Panel title="COD & Fees Summary">
+            <Panel title="Delivery money">
               <div className="p-5 space-y-3 text-sm">
                 <div className="flex justify-between border-b pb-2">
-                  <span className="text-muted-foreground">Outstanding COD with Riders</span>
+                  <span className="text-muted-foreground">Cash still with riders</span>
                   <span className="font-mono font-bold text-amber-700">{pkr(summary.codOutstanding ?? 0)}</span>
                 </div>
                 <div className="flex justify-between border-b pb-2">
-                  <span className="text-muted-foreground">Total Delivery Fees Collected</span>
+                  <span className="text-muted-foreground">Delivery fees received</span>
                   <span className="font-mono font-bold text-emerald-700">{pkr(summary.totalFeesCollected ?? 0)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Out for Delivery Now</span>
+                  <span className="text-muted-foreground">On the way now</span>
                   <span className="font-mono font-bold">{summary.outForDelivery ?? 0}</span>
                 </div>
               </div>
@@ -184,10 +184,10 @@ export default function DeliveryPage() {
               </button>
             ))}
           </div>
-          <Panel title={`Delivery Orders (${filteredOrders.length})`}>
+          <Panel title={`Deliveries (${filteredOrders.length})`}>
             <div className="divide-y">
               {filteredOrders.length === 0 && (
-                <p className="p-8 text-center text-sm text-muted-foreground">No delivery orders in this queue.</p>
+                <p className="p-8 text-center text-sm text-muted-foreground">No deliveries here.</p>
               )}
               {filteredOrders.map((o) => {
                 const st = normStatus(o);
@@ -197,7 +197,7 @@ export default function DeliveryPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-sm">{orderLabel(o as Parameters<typeof orderLabel>[0])}</span>
                         <Pill value={st} />
-                        <span className="rounded bg-secondary px-1.5 py-0.5 uppercase font-semibold">{o.paymentMethod}</span>
+                        <span className="rounded bg-secondary px-1.5 py-0.5 font-semibold">{METHOD_LABEL[o.paymentMethod] ?? o.paymentMethod}</span>
                       </div>
                       <p className="font-medium">{o.customerName} · {o.customerPhone}</p>
                       <p className="text-muted-foreground">{o.deliveryZone ? `[${o.deliveryZone}] ` : ""}{o.deliveryAddress}</p>
@@ -212,15 +212,15 @@ export default function DeliveryPage() {
                         }}
                         className="h-8 rounded-md border bg-background px-2 text-xs"
                       >
-                        <option value="">Assign Rider...</option>
-                        {riders.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.status})</option>)}
+                        <option value="">Choose a rider...</option>
+                        {riders.map((r) => <option key={r.id} value={r.id}>{r.name} ({({ available: "free", on_delivery: "on the way", off_duty: "not working" } as Record<string, string>)[r.status] ?? r.status})</option>)}
                       </select>
-                      {st === "new" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "confirmed" } })}>Confirm</Button>}
-                      {st === "confirmed" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "preparing" } })}>Preparing</Button>}
+                      {st === "new" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "confirmed" } })}>Accept</Button>}
+                      {st === "confirmed" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "preparing" } })}>Cooking</Button>}
                       {st === "preparing" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "ready_for_dispatch" } })}>Ready</Button>}
                       {(st === "ready_for_dispatch" || st === "confirmed") && (
                         <Button size="sm" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "out_for_delivery" } })}>
-                          <Bike className="h-3.5 w-3.5 mr-1" /> Dispatch
+                          <Bike className="h-3.5 w-3.5 mr-1" /> Send
                         </Button>
                       )}
                       {st === "out_for_delivery" && (
@@ -229,7 +229,7 @@ export default function DeliveryPage() {
                             <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Delivered
                           </Button>
                           <Button size="sm" variant="destructive" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "failed", deliveryFailureReason: "Customer unreachable" } })}>
-                            <XCircle className="h-3.5 w-3.5 mr-1" /> Failed
+                            <XCircle className="h-3.5 w-3.5 mr-1" /> Not saved
                           </Button>
                         </>
                       )}
@@ -245,7 +245,7 @@ export default function DeliveryPage() {
         {/* 3. RIDER MANAGEMENT */}
         <TabsContent value="riders">
           <Panel
-            title={`Delivery Riders (${riders.length})`}
+            title={`Riders (${riders.length})`}
             action={<Button size="sm" onClick={() => setRiderModal({ vehicleType: "Bike", status: "available", earningsPerDelivery: 150 })}><Plus className="h-4 w-4 mr-1" /> Add Rider</Button>}
           >
             <div className="divide-y">
@@ -265,9 +265,9 @@ export default function DeliveryPage() {
                         onChange={(e) => saveRider.mutate({ id: r.id, status: e.target.value })}
                         className="h-8 rounded-md border bg-background px-2 text-xs font-medium"
                       >
-                        <option value="available">Available</option>
-                        <option value="on_delivery">On Delivery</option>
-                        <option value="off_duty">Off Duty</option>
+                        <option value="available">Free</option>
+                        <option value="on_delivery">On the way</option>
+                        <option value="off_duty">Not working</option>
                       </select>
                       <Button size="icon" variant="ghost" className="text-destructive" onClick={async () => { await opsApi.deleteRider(r.id); inv(); }}>
                         <Trash2 className="h-4 w-4" />
@@ -295,8 +295,8 @@ export default function DeliveryPage() {
                   </div>
                   <div className="flex items-center gap-4 text-xs">
                     <span>Fee: <strong className="font-mono">{pkr(z.deliveryFee)}</strong></span>
-                    <span>Min Order: <strong className="font-mono">{pkr(z.minOrderAmount)}</strong></span>
-                    <span>ETA: <strong>{z.estimatedMinutes}m</strong></span>
+                    <span>Smallest order: <strong className="font-mono">{pkr(z.minOrderAmount)}</strong></span>
+                    <span>Time: <strong>{z.estimatedMinutes}m</strong></span>
                   </div>
                 </div>
               ))}
@@ -309,7 +309,7 @@ export default function DeliveryPage() {
           <Panel title="Take cash from a rider">
             <div className="p-5 space-y-3 text-sm">
               <div>
-                <Label className="text-xs mb-1 block">Select Rider</Label>
+                <Label className="text-xs mb-1 block">Rider</Label>
                 <select
                   value={handoverRiderId}
                   onChange={(e) => {
@@ -318,7 +318,7 @@ export default function DeliveryPage() {
                   }}
                   className="w-full h-9 rounded-md border bg-background px-3 text-sm"
                 >
-                  <option value={0}>Choose rider...</option>
+                  <option value={0}>Choose a rider...</option>
                   {riders.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </div>
@@ -329,11 +329,11 @@ export default function DeliveryPage() {
                 </div>
               )}
               <div>
-                <Label className="text-xs mb-1 block">Cash received (Rs.)</Label>
+                <Label className="text-xs mb-1 block">Cash you received (Rs.)</Label>
                 <Input type="number" value={handedOverAmount} onChange={(e) => setHandedOverAmount(e.target.value)} placeholder="0" />
               </div>
               <div>
-                <Label className="text-xs mb-1 block">Notes</Label>
+                <Label className="text-xs mb-1 block">Note</Label>
                 <Input value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="If the cash is short or extra, write why" />
               </div>
               <Button
@@ -349,18 +349,18 @@ export default function DeliveryPage() {
                   })
                 }
               >
-                <Wallet className="h-4 w-4 mr-1.5" /> Save
+                <Wallet className="h-4 w-4 mr-1.5" /> {!handoverRiderId ? "Choose a rider" : !riderPendingCod.orderIds.length ? "No cash to collect" : !handedOverAmount ? "Type the cash received" : "Save"}
               </Button>
             </div>
           </Panel>
-          <Panel title="Handover & Reconciliation History">
+          <Panel title="Cash received before">
             <div className="divide-y">
-              {handovers.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No cash handovers recorded yet.</p>}
+              {handovers.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No cash received from riders yet.</p>}
               {handovers.map((h) => (
                 <div key={h.id} className="px-4 py-3 text-xs flex items-center justify-between">
                   <div>
                     <p className="font-semibold">{h.riderName} <span className="text-muted-foreground">({h.orderIds.length} orders)</span></p>
-                    <p className="text-muted-foreground">{new Date(h.handedOverAt).toLocaleString()}</p>
+                    <p className="text-muted-foreground">{niceTime(h.handedOverAt)}</p>
                   </div>
                   <div className="text-right font-mono">
                     <p className="font-bold">{pkr(h.handedOverAmount)}</p>
@@ -377,7 +377,7 @@ export default function DeliveryPage() {
         {/* 6. DELIVERY REPORTS */}
         <TabsContent value="reports">
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <Panel title="Rider Performance">
+            <Panel title="Riders">
               <div className="divide-y">
                 {riders.map((r) => {
                   const delivered = orders.filter((o) => o.deliveryRiderId === r.id && o.status === "completed").length;
@@ -391,7 +391,7 @@ export default function DeliveryPage() {
                 })}
               </div>
             </Panel>
-            <Panel title="Zone Breakdown">
+            <Panel title="Areas">
               <div className="divide-y">
                 {zones.map((z) => {
                   const zOrders = orders.filter((o) => o.deliveryZone === z.name);
@@ -404,12 +404,12 @@ export default function DeliveryPage() {
                 })}
               </div>
             </Panel>
-            <Panel title="Totals & Fees">
+            <Panel title="Totals">
               <div className="p-4 space-y-2 text-xs">
-                <div className="flex justify-between"><span>Total Delivery Orders</span><strong className="font-mono">{orders.length}</strong></div>
-                <div className="flex justify-between"><span>Completed Deliveries</span><strong className="font-mono">{summary.completed ?? 0}</strong></div>
-                <div className="flex justify-between"><span>Failed / Cancelled</span><strong className="font-mono">{summary.failed ?? 0}</strong></div>
-                <div className="flex justify-between"><span>Fees Collected</span><strong className="font-mono">{pkr(summary.totalFeesCollected ?? 0)}</strong></div>
+                <div className="flex justify-between"><span>All deliveries</span><strong className="font-mono">{orders.length}</strong></div>
+                <div className="flex justify-between"><span>Delivered</span><strong className="font-mono">{summary.completed ?? 0}</strong></div>
+                <div className="flex justify-between"><span>Not delivered</span><strong className="font-mono">{summary.failed ?? 0}</strong></div>
+                <div className="flex justify-between"><span>Delivery fees</span><strong className="font-mono">{pkr(summary.totalFeesCollected ?? 0)}</strong></div>
               </div>
             </Panel>
           </div>
@@ -419,17 +419,17 @@ export default function DeliveryPage() {
       {/* Add Rider Modal */}
       <Dialog open={!!riderModal} onOpenChange={(v) => !v && setRiderModal(null)}>
         <DialogContent className="bg-card max-w-md">
-          <DialogTitle>Add Delivery Rider</DialogTitle>
+          <DialogTitle>Add a rider</DialogTitle>
           {riderModal && (
             <div className="space-y-3 pt-2">
               <div><Label className="text-xs mb-1 block">Name *</Label><Input value={riderModal.name ?? ""} onChange={(e) => setRiderModal({ ...riderModal, name: e.target.value })} /></div>
               <div><Label className="text-xs mb-1 block">Phone *</Label><Input value={riderModal.phone ?? ""} onChange={(e) => setRiderModal({ ...riderModal, phone: e.target.value })} /></div>
               <div className="grid grid-cols-2 gap-2">
                 <div><Label className="text-xs mb-1 block">Vehicle</Label><Input value={riderModal.vehicleType ?? "Bike"} onChange={(e) => setRiderModal({ ...riderModal, vehicleType: e.target.value })} /></div>
-                <div><Label className="text-xs mb-1 block">Plate #</Label><Input value={riderModal.vehicleNumber ?? ""} onChange={(e) => setRiderModal({ ...riderModal, vehicleNumber: e.target.value })} /></div>
+                <div><Label className="text-xs mb-1 block">Number plate</Label><Input value={riderModal.vehicleNumber ?? ""} onChange={(e) => setRiderModal({ ...riderModal, vehicleNumber: e.target.value })} /></div>
               </div>
-              <div><Label className="text-xs mb-1 block">Fee per Delivery (PKR)</Label><Input type="number" value={riderModal.earningsPerDelivery ?? 150} onChange={(e) => setRiderModal({ ...riderModal, earningsPerDelivery: Number(e.target.value) })} /></div>
-              <Button className="w-full" onClick={() => saveRider.mutate(riderModal)} disabled={saveRider.isPending}>Save Rider</Button>
+              <div><Label className="text-xs mb-1 block">Pay for each delivery (Rs.)</Label><Input type="number" value={riderModal.earningsPerDelivery ?? 150} onChange={(e) => setRiderModal({ ...riderModal, earningsPerDelivery: Number(e.target.value) })} /></div>
+              <Button className="w-full" onClick={() => saveRider.mutate(riderModal)} disabled={saveRider.isPending}>Save rider</Button>
             </div>
           )}
         </DialogContent>

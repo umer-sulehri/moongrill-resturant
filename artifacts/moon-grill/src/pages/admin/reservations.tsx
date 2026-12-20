@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Plus, Users, Pencil, Trash2, Layers, LayoutGrid, CalendarCheck, UtensilsCrossed, ShoppingBag, ArrowRightLeft, GitMerge, Split, BarChart3, UserCheck, Move } from "lucide-react";
 import { AdminLayout, Panel } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
-import { todayLocal } from "@/lib/format";
+import { todayLocal, niceDate, niceTime, clock } from "@/lib/format";
 import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
@@ -85,8 +85,8 @@ export default function AdminReservations() {
 
   const delR = useMutation({
     mutationFn: (id: number) => erpApi.deleteReservation(id),
-    onSuccess: () => { invR(); invT(); toast({ title: "Reservation deleted" }); },
-    onError: (e: Error) => toast({ title: "Could not delete reservation", description: e.message, variant: "destructive" }),
+    onSuccess: () => { invR(); invT(); toast({ title: "Booking deleted" }); },
+    onError: (e: Error) => toast({ title: "Could not delete the booking", description: e.message, variant: "destructive" }),
   });
 
   const [tableModal, setTableModal] = useState<{
@@ -111,11 +111,11 @@ export default function AdminReservations() {
 
   const invT = () => qc.invalidateQueries({ queryKey: getListTablesQueryKey() });
   const invR = () => qc.invalidateQueries({ queryKey: getListReservationsQueryKey() });
-  const err = (e: unknown) => toast({ title: "Action failed", description: errMsg(e), variant: "destructive" });
+  const err = (e: unknown) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" });
 
   const setRes = (id: number, data: { status?: ReservationUpdateStatus; tableId?: number | null }) =>
     updR.mutate({ id, data }, {
-      onSuccess: () => { invR(); invT(); toast({ title: "Reservation updated" }); },
+      onSuccess: () => { invR(); invT(); toast({ title: "Booking updated" }); },
       onError: err,
     });
 
@@ -182,12 +182,12 @@ export default function AdminReservations() {
     const name = newFloorName.trim();
     if (!name) return;
     if (floors.some((f) => f.toLowerCase() === name.toLowerCase())) {
-      toast({ title: "Duplicate floor", description: `Floor "${name}" already exists.`, variant: "destructive" });
+      toast({ title: "Already there", description: `There is already a hall called "${name}".`, variant: "destructive" });
       return;
     }
     setCustomFloors((prev) => [...prev, name]);
     setNewFloorName("");
-    toast({ title: `Floor "${name}" added — now add tables to it` });
+    toast({ title: `${name} added. Now add its tables.` });
   };
 
   const openEditTable = (t: RestaurantTable) => {
@@ -214,7 +214,7 @@ export default function AdminReservations() {
             onClick={() => setLocation("/admin/pos")}
             data-testid="button-go-create-order"
           >
-            <UtensilsCrossed className="h-4 w-4 mr-1" /> Create Order
+            <UtensilsCrossed className="h-4 w-4 mr-1" /> Take an order
           </Button>
           <Button
             size="sm"
@@ -222,7 +222,7 @@ export default function AdminReservations() {
             onClick={() => setTableModal({ name: "", section: floors[0] ?? "Main Hall", capacity: 4, shape: "rectangle", waiterName: "" })}
             data-testid="button-new-table"
           >
-            <Plus className="h-4 w-4 mr-1" /> Add Table / Extra Table
+            <Plus className="h-4 w-4 mr-1" /> Add table
           </Button>
           <Button
             size="sm"
@@ -240,7 +240,7 @@ export default function AdminReservations() {
             }
             data-testid="button-new-booking"
           >
-            <Plus className="h-4 w-4 mr-1" /> New Booking
+            <Plus className="h-4 w-4 mr-1" /> New booking
           </Button>
         </div>
       }
@@ -248,21 +248,21 @@ export default function AdminReservations() {
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Total Floors / Sections</p>
+          <p className="text-xs text-muted-foreground">Halls</p>
           <p className="mt-1 font-mono text-2xl font-semibold">{floors.length}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Total Tables</p>
+          <p className="text-xs text-muted-foreground">Tables</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-primary">{tables.length}</p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Available Tables</p>
+          <p className="text-xs text-muted-foreground">Free tables</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700">
             {tables.filter((t) => t.status === "available").length}
           </p>
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Bookings ({date})</p>
+          <p className="text-xs text-muted-foreground">Bookings on {niceDate(date)}</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-amber-700">{reservations.length}</p>
         </div>
       </div>
@@ -273,45 +273,45 @@ export default function AdminReservations() {
           onClick={() => setTab("floors")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "floors" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <Layers className="h-3.5 w-3.5" /> Floors &amp; Areas ({floors.length})
+          <Layers className="h-3.5 w-3.5" /> Halls ({floors.length})
         </button>
         <button
           onClick={() => setTab("floorplan")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "floorplan" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <Move className="h-3.5 w-3.5" /> Floor Plan (Drag &amp; Drop)
+          <Move className="h-3.5 w-3.5" /> Hall map
         </button>
         <button
           onClick={() => setTab("tables")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "tables" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <LayoutGrid className="h-3.5 w-3.5" /> Tables Management ({tables.length})
+          <LayoutGrid className="h-3.5 w-3.5" /> Tables ({tables.length})
         </button>
         <button
           onClick={() => setTab("bookings")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "bookings" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <CalendarCheck className="h-3.5 w-3.5" /> Reservations ({reservations.length})
+          <CalendarCheck className="h-3.5 w-3.5" /> Bookings ({reservations.length})
         </button>
         <button
           onClick={() => setTab("customers")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "customers" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <UserCheck className="h-3.5 w-3.5" /> Customers ({customers.length})
+          <UserCheck className="h-3.5 w-3.5" /> Regular guests ({customers.length})
         </button>
         <button
           onClick={() => setTab("reports")}
           className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors", tab === "reports" ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted")}
         >
-          <BarChart3 className="h-3.5 w-3.5" /> Reports &amp; History
+          <BarChart3 className="h-3.5 w-3.5" /> History
         </button>
       </div>
 
       {/* TAB: DRAG & DROP FLOOR PLAN */}
       {tab === "floorplan" && (
         <Panel
-          title="Interactive Floor Plan (Drag tables to arrange · Click to take order)"
-          action={<span className="text-xs text-muted-foreground">Positions save automatically to PostgreSQL</span>}
+          title="Hall map"
+          action={<span className="text-xs text-muted-foreground">Drag a table to move it. It saves by itself.</span>}
         >
           <div
             className="relative h-[500px] w-full overflow-auto bg-[radial-gradient(#d6d3cd_1px,transparent_1px)] [background-size:20px_20px] rounded-b-xl border-t"
@@ -320,18 +320,19 @@ export default function AdminReservations() {
               e.preventDefault();
               if (!draggingId) return;
               const rect = e.currentTarget.getBoundingClientRect();
-              const posX = Math.max(12, Math.round(e.clientX - rect.left - 55));
-              const posY = Math.max(12, Math.round(e.clientY - rect.top - 40));
-              await opsApi.updateTableLayout(draggingId, { posX, posY });
+              const posX = Math.max(12, Math.round(e.clientX - rect.left + e.currentTarget.scrollLeft - 55));
+              const posY = Math.max(12, Math.round(e.clientY - rect.top + e.currentTarget.scrollTop - 40));
               setDraggingId(null);
+              await opsApi.updateTableLayout(draggingId, { posX, posY }).then(() => toast({ title: "Table moved" }), err);
               invT();
-              toast({ title: "Table layout saved" });
             }}
           >
             {tables.map((t, idx) => {
               const ext = t as RestaurantTable & { posX?: number; posY?: number; mergedIntoTableId?: number | null };
-              const left = ext.posX ?? 30 + (idx % 5) * 145;
-              const top = ext.posY ?? 30 + Math.floor(idx / 5) * 115;
+              // 40, 40 is where every new table starts. Until someone drags it, it gets its own place in a row.
+              const placed = ext.posX != null && ext.posY != null && !(ext.posX === 40 && ext.posY === 40);
+              const left = placed ? ext.posX : 30 + (idx % 5) * 145;
+              const top = placed ? ext.posY : 30 + Math.floor(idx / 5) * 115;
               return (
                 <div
                   key={t.id}
@@ -348,7 +349,7 @@ export default function AdminReservations() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-xs">{t.name}</span>
-                    <span className="text-[10px] font-semibold">{t.capacity}p</span>
+                    <span className="text-[10px] font-semibold">{t.capacity} seats</span>
                   </div>
                   <p className="text-[10px] text-muted-foreground truncate">{t.section}</p>
                   <div className="mt-2 flex gap-1">
@@ -366,7 +367,7 @@ export default function AdminReservations() {
                         className="rounded bg-amber-600 text-white text-[10px] font-semibold px-1.5 py-1"
                         title="Add Takeaway Order"
                       >
-                        +T/A
+                        + Takeaway
                       </button>
                     )}
                   </div>
@@ -380,18 +381,18 @@ export default function AdminReservations() {
       {/* TAB 1: FLOORS / SECTIONS (Managed Separately) */}
       {tab === "floors" && (
         <div className="space-y-4">
-          <Panel title="Add a New Floor or Dining Section">
+          <Panel title="Add a hall">
             <div className="p-4 flex flex-col sm:flex-row gap-3 sm:items-end">
               <div className="flex-1">
-                <Label className="text-xs font-semibold mb-1.5 block">Floor / Section Name</Label>
+                <Label className="text-xs font-semibold mb-1.5 block">Hall name</Label>
                 <Input
                   value={newFloorName}
                   onChange={(e) => setNewFloorName(e.target.value)}
-                  placeholder="e.g. Rooftop Terrace, Ground Floor, VIP Family Lounge"
+                  placeholder="e.g. Rooftop, Family Hall"
                 />
               </div>
               <Button onClick={handleAddFloor} disabled={!newFloorName.trim()}>
-                <Plus className="h-4 w-4 mr-1" /> Add Floor
+                <Plus className="h-4 w-4 mr-1" /> Add hall
               </Button>
             </div>
           </Panel>
@@ -410,7 +411,7 @@ export default function AdminReservations() {
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Total seating capacity: <strong className="text-foreground">{totalSeats} guests</strong>
+                      Seats: <strong className="text-foreground">{totalSeats}</strong>
                     </p>
                   </div>
                   <div className="mt-4 pt-3 border-t flex items-center justify-between gap-2">
@@ -418,14 +419,14 @@ export default function AdminReservations() {
                       onClick={() => { setSelectedFloorFilter(floor); setTab("tables"); }}
                       className="text-xs font-semibold text-primary hover:underline"
                     >
-                      View Tables →
+                      See tables →
                     </button>
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => setTableModal({ name: "", section: floor, capacity: 4, shape: "rectangle", waiterName: "" })}
                     >
-                      <Plus className="h-3.5 w-3.5 mr-1" /> Add Table Here
+                      <Plus className="h-3.5 w-3.5 mr-1" /> Add table here
                     </Button>
                   </div>
                 </div>
@@ -438,16 +439,16 @@ export default function AdminReservations() {
       {/* TAB 2: TABLES MANAGEMENT (Full CRUD, Proper Alignment, Add Extra Tables Separately) */}
       {tab === "tables" && (
         <Panel
-          title="Tables Directory & Live Status"
+          title="All tables"
           action={
             <div className="flex items-center gap-2">
-              <Label className="text-xs text-muted-foreground hidden sm:inline">Filter Floor:</Label>
+              <Label className="text-xs text-muted-foreground hidden sm:inline">Hall:</Label>
               <select
                 value={selectedFloorFilter}
                 onChange={(e) => setSelectedFloorFilter(e.target.value)}
                 className="h-8 rounded-md border bg-background px-2 text-xs font-medium"
               >
-                <option value="all">All Floors ({tables.length})</option>
+                <option value="all">All halls ({tables.length})</option>
                 {floors.map((f) => (
                   <option key={f} value={f}>{f}</option>
                 ))}
@@ -459,19 +460,19 @@ export default function AdminReservations() {
             <div className="p-6"><Skeleton className="h-44" /></div>
           ) : filteredTables.length === 0 ? (
             <div className="p-10 text-center text-muted-foreground text-sm">
-              No tables in this floor yet. Click <strong>Add Table / Extra Table</strong> above to add one.
+              No tables in this floor yet. Click <strong>Add table</strong> above to add one.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-muted/50 text-muted-foreground border-b">
                   <tr>
-                    <th className="px-4 py-3">Table #</th>
-                    <th className="px-4 py-3">Floor / Section</th>
-                    <th className="px-4 py-3">Seating Capacity</th>
+                    <th className="px-4 py-3">Table</th>
+                    <th className="px-4 py-3">Hall</th>
+                    <th className="px-4 py-3">Seats</th>
                     <th className="px-4 py-3">Shape</th>
-                    <th className="px-4 py-3">Assigned Waiter</th>
-                    <th className="px-4 py-3">Live Status</th>
+                    <th className="px-4 py-3">Waiter</th>
+                    <th className="px-4 py-3">Now</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -510,7 +511,7 @@ export default function AdminReservations() {
                                 onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}`)}
                                 data-testid={`button-table-order-${t.id}`}
                               >
-                                <UtensilsCrossed className="h-3 w-3 mr-1" /> Take Order
+                                <UtensilsCrossed className="h-3 w-3 mr-1" /> Take order
                               </Button>
                               {t.status === "occupied" && (
                                 <Button
@@ -518,17 +519,17 @@ export default function AdminReservations() {
                                   variant="outline"
                                   className="h-7 text-[11px] border-amber-400 text-amber-800 hover:bg-amber-50"
                                   onClick={() => setLocation(`/admin/pos?table=${encodeURIComponent(t.name)}&mode=takeaway`)}
-                                  title="Create separate takeaway order linked to this table"
+                                  title="New takeaway order for this table"
                                 >
                                   <ShoppingBag className="h-3 w-3 mr-1" /> + Takeaway
                                 </Button>
                               )}
                             </>
                           )}
-                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "transfer" }); setTargetTableId(""); }} title="Transfer Table">
+                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "transfer" }); setTargetTableId(""); }} title="Move guests to another table">
                             <ArrowRightLeft className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "merge" }); setTargetTableId(""); }} title="Merge Table">
+                          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setTransferModal({ table: t, mode: "merge" }); setTargetTableId(""); }} title="Join with another table">
                             <GitMerge className="h-3.5 w-3.5" />
                           </Button>
                           {(t as RestaurantTable & { mergedIntoTableId?: number | null }).mergedIntoTableId && (
@@ -562,18 +563,18 @@ export default function AdminReservations() {
       {/* TAB 3: TABLE BOOKINGS (With Double-Booking Prevention) */}
       {tab === "bookings" && (
         <Panel
-          title="Reservations & Table Assignment (Double-Booking Protected)"
+          title="Bookings"
           action={
             <div className="flex flex-wrap gap-2 items-center">
               <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 w-36 text-xs" data-testid="filter-res-date" />
               <select value={bookingTypeFilter} onChange={(e) => setBookingTypeFilter(e.target.value)} className="h-8 rounded-md border bg-card px-2 text-xs">
-                <option value="">All Booking Types</option>
+                <option value="">All kinds</option>
                 {BOOKING_TYPES.map((bt) => (
                   <option key={bt} value={bt}>{bt}</option>
                 ))}
               </select>
               <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-8 rounded-md border bg-card px-2 text-xs">
-                <option value="">All Statuses</option>
+                <option value="">All</option>
                 {["pending", "confirmed", "seated", "completed", "cancelled", "no_show"].map((s) => (
                   <option key={s} value={s}>{label(s)}</option>
                 ))}
@@ -584,7 +585,7 @@ export default function AdminReservations() {
           <div className="divide-y">
             {rl && <Skeleton className="h-40 m-4" />}
             {!rl && reservations.filter((r) => !bookingTypeFilter || (r.seatingPreference ?? "Advance Booking") === bookingTypeFilter).length === 0 && (
-              <p className="p-10 text-center text-muted-foreground text-sm">No bookings for {date}.</p>
+              <p className="p-10 text-center text-muted-foreground text-sm">No bookings on {niceDate(date)}.</p>
             )}
             {reservations
               .filter((r) => !bookingTypeFilter || (r.seatingPreference ?? "Advance Booking") === bookingTypeFilter)
@@ -595,7 +596,7 @@ export default function AdminReservations() {
               <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" data-testid={`row-res-${r.id}`}>
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-bold text-primary">{r.timeSlot}</span>
+                    <span className="font-mono font-bold text-primary">{clock(r.timeSlot)}</span>
                     <span className="font-semibold text-sm">{r.customerName}</span>
                     <span className="text-xs text-muted-foreground">({r.guestCount} guests)</span>
                     <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold", bTone)}>
@@ -605,7 +606,7 @@ export default function AdminReservations() {
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {r.customerPhone ? r.customerPhone : "No phone"} · Ref <span className="font-mono">{r.reservationCode}</span>
-                    {r.tableName ? ` · Assigned: ${r.tableName}` : " · No table assigned yet"}
+                    {r.tableName ? ` · Table ${r.tableName}` : " · No table yet"}
                   </p>
                   {r.specialRequest && <p className="text-xs italic text-muted-foreground">Note: {r.specialRequest}</p>}
                 </div>
@@ -617,7 +618,7 @@ export default function AdminReservations() {
                     className="h-8 rounded-md border bg-background text-xs px-2 font-medium"
                     data-testid={`select-assign-table-${r.id}`}
                   >
-                    <option value="">Assign Table...</option>
+                    <option value="">Choose a table...</option>
                     {tables.map((t) => {
                       const booked = isTableBookedForSlot(t.id, r.reservationDate, r.timeSlot, r.id);
                       return (
@@ -627,8 +628,8 @@ export default function AdminReservations() {
                       );
                     })}
                   </select>
-                  {r.status === "pending" && <Button size="sm" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "confirmed" })}>Confirm</Button>}
-                  {["pending", "confirmed"].includes(r.status) && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "seated" })}>Seat</Button>}
+                  {r.status === "pending" && <Button size="sm" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "confirmed" })}>Accept</Button>}
+                  {["pending", "confirmed"].includes(r.status) && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "seated" })}>Guests are here</Button>}
                   {r.status === "seated" && (
                     <Button
                       size="sm"
@@ -641,10 +642,10 @@ export default function AdminReservations() {
                         setLocation(`/admin/pos?${qs.toString()}`);
                       }}
                     >
-                      <UtensilsCrossed className="h-3.5 w-3.5 mr-1" /> Create Order
+                      <UtensilsCrossed className="h-3.5 w-3.5 mr-1" /> Take an order
                     </Button>
                   )}
-                  {r.status === "seated" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "completed" })}>Complete</Button>}
+                  {r.status === "seated" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "completed" })}>Finished</Button>}
                   {!["cancelled", "completed"].includes(r.status) && (
                     <Button size="sm" variant="ghost" className="h-8 text-xs text-destructive" onClick={() => setRes(r.id, { status: "cancelled" })}>Cancel</Button>
                   )}
@@ -662,19 +663,19 @@ export default function AdminReservations() {
       {/* TAB: CUSTOMERS */}
       {tab === "customers" && (
         <Panel
-          title={`Customer Profiles & History (${customers.length})`}
-          action={<Button size="sm" onClick={() => setCustModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Customer</Button>}
+          title={`Regular guests (${customers.length})`}
+          action={<Button size="sm" onClick={() => setCustModal(true)}><Plus className="h-4 w-4 mr-1" /> Add guest</Button>}
         >
           <div className="divide-y">
             {customers.length === 0 && (
-              <p className="p-8 text-center text-sm text-muted-foreground">No customer profiles yet. Add regular guests to track preferences and visit history.</p>
+              <p className="p-8 text-center text-sm text-muted-foreground">No regular guests yet. Add a guest to remember what they like.</p>
             )}
             {customers.map((c) => (
               <div key={c.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <div>
                   <p className="font-semibold">{c.name} <span className="font-mono text-xs text-muted-foreground ml-2">{c.phone}</span></p>
                   <p className="text-xs text-muted-foreground">
-                    {c.preferences ? `Preferences: ${c.preferences}` : "No preferences noted"}{c.notes ? ` · ${c.notes}` : ""}
+                    {c.preferences ? `Likes: ${c.preferences}` : "Nothing noted"}{c.notes ? ` · ${c.notes}` : ""}
                   </p>
                 </div>
                 <div className="text-xs text-right">
@@ -689,7 +690,7 @@ export default function AdminReservations() {
       {/* TAB: REPORTS & TABLE HISTORY */}
       {tab === "reports" && (
         <div className="grid lg:grid-cols-2 gap-4">
-          <Panel title="Reservation & Table Summary">
+          <Panel title="Bookings so far">
             <div className="p-5 space-y-3 text-sm">
               {["pending", "confirmed", "seated", "completed", "cancelled", "no_show"].map((st) => {
                 const count = reservations.filter((r) => r.status === st).length;
@@ -702,10 +703,10 @@ export default function AdminReservations() {
               })}
             </div>
           </Panel>
-          <Panel title="Recent Table History">
+          <Panel title="What happened at the tables">
             <div className="divide-y max-h-96 overflow-y-auto">
               {(floorsData?.history ?? []).length === 0 && (
-                <p className="p-6 text-center text-sm text-muted-foreground">No table activity logged yet.</p>
+                <p className="p-6 text-center text-sm text-muted-foreground">Nothing yet.</p>
               )}
               {(floorsData?.history ?? []).map((h) => (
                 <div key={h.id} className="px-4 py-2.5 text-xs flex items-center justify-between gap-2">
@@ -714,7 +715,7 @@ export default function AdminReservations() {
                     <span className="capitalize font-semibold text-primary">{h.action}</span>
                     {h.details && <span className="text-muted-foreground ml-1.5">— {h.details}</span>}
                   </div>
-                  <span className="text-[11px] text-muted-foreground shrink-0">{new Date(h.createdAt).toLocaleTimeString()}</span>
+                  <span className="text-[11px] text-muted-foreground shrink-0">{niceTime(h.createdAt)}</span>
                 </div>
               ))}
             </div>
@@ -726,11 +727,11 @@ export default function AdminReservations() {
       <Dialog open={!!transferModal} onOpenChange={(v) => !v && setTransferModal(null)}>
         <DialogContent className="bg-card max-w-sm">
           <DialogTitle>
-            {transferModal?.mode === "transfer" ? `Transfer Table ${transferModal.table.name}` : `Merge Table ${transferModal?.table.name}`}
+            {transferModal?.mode === "transfer" ? `Move guests from ${transferModal.table.name}` : `Join ${transferModal?.table.name} with another table`}
           </DialogTitle>
           {transferModal && (
             <div className="space-y-3 pt-2">
-              <Label className="text-xs block">Select Target Table</Label>
+              <Label className="text-xs block">Which table?</Label>
               <select
                 value={targetTableId}
                 onChange={(e) => setTargetTableId(e.target.value)}
@@ -740,7 +741,7 @@ export default function AdminReservations() {
                 {tables
                   .filter((x) => x.id !== transferModal.table.id && (transferModal.mode === "merge" || x.status === "available"))
                   .map((x) => (
-                    <option key={x.id} value={x.id}>{x.name} ({x.section} · {x.capacity}p · {x.status})</option>
+                    <option key={x.id} value={x.id}>{x.name} ({x.section} · {x.capacity} seats · {label(x.status)})</option>
                   ))}
               </select>
               <Button
@@ -750,20 +751,20 @@ export default function AdminReservations() {
                   try {
                     if (transferModal.mode === "transfer") {
                       await opsApi.transferTable(transferModal.table.id, Number(targetTableId));
-                      toast({ title: `Transferred ${transferModal.table.name}` });
+                      toast({ title: `Guests moved from ${transferModal.table.name}` });
                     } else {
                       await opsApi.mergeTable(transferModal.table.id, Number(targetTableId));
-                      toast({ title: `Merged ${transferModal.table.name}` });
+                      toast({ title: `${transferModal.table.name} joined` });
                     }
                     setTransferModal(null);
                     invT();
                     qc.invalidateQueries({ queryKey: ["floors", branchId] });
                   } catch (e) {
-                    toast({ title: "Action failed", description: errMsg(e), variant: "destructive" });
+                    toast({ title: "Not saved", description: errMsg(e), variant: "destructive" });
                   }
                 }}
               >
-                Confirm {transferModal.mode === "transfer" ? "Transfer" : "Merge"}
+                Accept {transferModal.mode === "transfer" ? "Transfer" : "Merge"}
               </Button>
             </div>
           )}
@@ -773,24 +774,24 @@ export default function AdminReservations() {
       {/* Add Customer Dialog */}
       <Dialog open={custModal} onOpenChange={setCustModal}>
         <DialogContent className="bg-card max-w-md">
-          <DialogTitle>New Customer Profile</DialogTitle>
+          <DialogTitle>New regular guest</DialogTitle>
           <div className="space-y-3 pt-2">
             <div><Label className="text-xs mb-1 block">Name *</Label><Input value={custForm.name} onChange={(e) => setCustForm({ ...custForm, name: e.target.value })} /></div>
             <div><Label className="text-xs mb-1 block">Phone *</Label><Input value={custForm.phone} onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })} /></div>
-            <div><Label className="text-xs mb-1 block">Preferences</Label><Input value={custForm.preferences} onChange={(e) => setCustForm({ ...custForm, preferences: e.target.value })} placeholder="e.g. Corner booth, medium spice" /></div>
+            <div><Label className="text-xs mb-1 block">Likes</Label><Input value={custForm.preferences} onChange={(e) => setCustForm({ ...custForm, preferences: e.target.value })} placeholder="e.g. Corner booth, medium spice" /></div>
             <div><Label className="text-xs mb-1 block">Notes</Label><Input value={custForm.notes} onChange={(e) => setCustForm({ ...custForm, notes: e.target.value })} /></div>
             <Button
               className="w-full"
               disabled={!custForm.name.trim() || !custForm.phone.trim()}
               onClick={async () => {
-                await opsApi.createCustomer({ ...custForm, branchId });
+                try { await opsApi.createCustomer({ ...custForm, branchId }); } catch (e) { err(e); return; }
                 qc.invalidateQueries({ queryKey: ["customers", branchId] });
                 setCustModal(false);
                 setCustForm({ name: "", phone: "", email: "", preferences: "", notes: "" });
-                toast({ title: "Customer saved" });
+                toast({ title: "Guest saved" });
               }}
             >
-              Save Customer
+              {!custForm.name.trim() ? "Type the name" : !custForm.phone.trim() ? "Type the phone" : "Save guest"}
             </Button>
           </div>
         </DialogContent>
@@ -799,12 +800,12 @@ export default function AdminReservations() {
       {/* Add / Edit Table Modal (Every field clearly labeled) */}
       <Dialog open={!!tableModal} onOpenChange={(v) => !v && setTableModal(null)}>
         <DialogContent className="bg-card">
-          <DialogTitle>{tableModal?.id ? `Edit Table ${tableModal.name}` : "Add New / Extra Table"}</DialogTitle>
+          <DialogTitle>{tableModal?.id ? `Edit Table ${tableModal.name}` : "Add table"}</DialogTitle>
           {tableModal && (
             <div className="space-y-3 pt-2">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Label className="mb-1 block">Table Number / Name *</Label>
+                  <Label className="mb-1 block">Table name *</Label>
                   <Input
                     value={tableModal.name}
                     onChange={(e) => setTableModal({ ...tableModal, name: e.target.value })}
@@ -813,7 +814,7 @@ export default function AdminReservations() {
                   />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Floor / Dining Section *</Label>
+                  <Label className="mb-1 block">Hall *</Label>
                   <select
                     value={tableModal.section}
                     onChange={(e) => setTableModal({ ...tableModal, section: e.target.value })}
@@ -823,7 +824,7 @@ export default function AdminReservations() {
                   </select>
                 </div>
                 <div>
-                  <Label className="mb-1 block">Seating Capacity (Guests) *</Label>
+                  <Label className="mb-1 block">How many seats *</Label>
                   <Input
                     type="number"
                     min={1}
@@ -833,7 +834,7 @@ export default function AdminReservations() {
                   />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Table Shape</Label>
+                  <Label className="mb-1 block">Shape</Label>
                   <select
                     value={tableModal.shape}
                     onChange={(e) => setTableModal({ ...tableModal, shape: e.target.value as TableInputShape })}
@@ -845,7 +846,7 @@ export default function AdminReservations() {
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <Label className="mb-1 block">Assigned Waiter (Optional)</Label>
+                  <Label className="mb-1 block">Waiter (optional)</Label>
                   <Input
                     value={tableModal.waiterName}
                     onChange={(e) => setTableModal({ ...tableModal, waiterName: e.target.value })}
@@ -859,7 +860,7 @@ export default function AdminReservations() {
                 onClick={handleSaveTable}
                 data-testid="button-save-table"
               >
-                {tableModal.id ? "Save Changes" : "Add Table"}
+                {tableModal.id ? "Save" : tableModal.name.trim() ? "Add table" : "Type the table name"}
               </Button>
             </div>
           )}
@@ -869,11 +870,11 @@ export default function AdminReservations() {
       {/* Manual Booking Modal (With Available-Only Table Selector) */}
       <Dialog open={!!bookingModal} onOpenChange={(v) => !v && setBookingModal(null)}>
         <DialogContent className="bg-card">
-          <DialogTitle>Create Table Booking</DialogTitle>
+          <DialogTitle>New booking</DialogTitle>
           {bookingModal && (
             <div className="space-y-3 pt-2">
               <div>
-                <Label className="mb-1.5 block">Booking Type *</Label>
+                <Label className="mb-1.5 block">Kind of booking *</Label>
                 <div className="grid grid-cols-3 gap-2">
                   {BOOKING_TYPES.map((bt) => (
                     <button
@@ -895,33 +896,33 @@ export default function AdminReservations() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Label className="mb-1 block">Guest Full Name *</Label>
+                  <Label className="mb-1 block">Guest name *</Label>
                   <Input value={bookingModal.customerName} onChange={(e) => setBookingModal({ ...bookingModal, customerName: e.target.value })} placeholder="e.g. Ahmed Khan" data-testid="input-booking-name" />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Guest Phone Number (Optional)</Label>
+                  <Label className="mb-1 block">Phone (optional)</Label>
                   <Input value={bookingModal.customerPhone} onChange={(e) => setBookingModal({ ...bookingModal, customerPhone: e.target.value })} placeholder="Optional — +92 300 1234567" />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Reservation Date *</Label>
+                  <Label className="mb-1 block">Date *</Label>
                   <Input type="date" value={bookingModal.reservationDate} onChange={(e) => setBookingModal({ ...bookingModal, reservationDate: e.target.value })} />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Time Slot *</Label>
+                  <Label className="mb-1 block">Time *</Label>
                   <Input type="time" value={bookingModal.timeSlot} onChange={(e) => setBookingModal({ ...bookingModal, timeSlot: e.target.value })} />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Number of Guests *</Label>
+                  <Label className="mb-1 block">How many guests *</Label>
                   <Input type="number" min={1} value={bookingModal.guestCount} onChange={(e) => setBookingModal({ ...bookingModal, guestCount: Number(e.target.value) })} />
                 </div>
                 <div>
-                  <Label className="mb-1 block">Assign Table (Blocks Already-Booked)</Label>
+                  <Label className="mb-1 block">Table (booked tables cannot be chosen)</Label>
                   <select
                     value={bookingModal.tableId}
                     onChange={(e) => setBookingModal({ ...bookingModal, tableId: e.target.value })}
                     className="h-10 w-full rounded-md border bg-background px-2 text-xs"
                   >
-                    <option value="">Assign later</option>
+                    <option value="">Choose later</option>
                     {tables.map((t) => {
                       const booked = isTableBookedForSlot(t.id, bookingModal.reservationDate, bookingModal.timeSlot);
                       return (
@@ -933,7 +934,7 @@ export default function AdminReservations() {
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <Label className="mb-1 block">Special Request / Occasion (Optional)</Label>
+                  <Label className="mb-1 block">Note (optional)</Label>
                   <Input value={bookingModal.specialRequest} onChange={(e) => setBookingModal({ ...bookingModal, specialRequest: e.target.value })} placeholder="e.g. Birthday table, baby chair" />
                 </div>
               </div>
@@ -957,14 +958,14 @@ export default function AdminReservations() {
                       } as never,
                     },
                     {
-                      onSuccess: () => { invR(); invT(); setBookingModal(null); toast({ title: `${bookingModal.bookingType} booking created` }); },
+                      onSuccess: () => { invR(); invT(); setBookingModal(null); toast({ title: "Booking saved" }); },
                       onError: err,
                     },
                   )
                 }
                 data-testid="button-save-booking"
               >
-                Confirm {bookingModal.bookingType}
+                {bookingModal.customerName.trim() ? "Save booking" : "Type the guest name"}
               </Button>
             </div>
           )}

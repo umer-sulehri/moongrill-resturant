@@ -8,7 +8,7 @@ import { AdminLayout } from "@/components/admin-layout";
 import { Pill } from "@/components/pill";
 import { useAdminScope } from "@/lib/store";
 import { opsApi } from "@/lib/ops-api";
-import { TYPE_LABEL, errMsg, orderLabel } from "@/lib/format";
+import { TYPE_LABEL, errMsg, orderLabel, since } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +39,7 @@ export default function Kitchen() {
     mutationFn: ({ orderId, itemId, kitchenStatus }: { orderId: number; itemId: number; kitchenStatus: string }) =>
       opsApi.updateItemKitchenStatus(orderId, itemId, kitchenStatus),
     onSuccess: () => qc.invalidateQueries({ queryKey: getListKitchenTicketsQueryKey() }),
-    onError: (e) => toast({ title: "Failed", description: errMsg(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Not saved", description: errMsg(e), variant: "destructive" }),
   });
   const bumpMut = useMutation({
     mutationFn: ({ orderId, kitchenStatus }: { orderId: number; kitchenStatus: string }) =>
@@ -59,7 +59,7 @@ export default function Kitchen() {
   };
 
   return (
-    <AdminLayout title="Kitchen" actions={<span className="text-xs text-muted-foreground">Updated {new Date(dataUpdatedAt || Date.now()).toLocaleTimeString()}</span>}>
+    <AdminLayout title="Kitchen" actions={<span className="text-xs text-muted-foreground">Updated {new Date(dataUpdatedAt || Date.now()).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>}>
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar mb-4">
         {STATIONS.map((s) => <button key={s} onClick={() => setStation(s)} data-testid={`station-${s}`} className={cn("shrink-0 rounded-lg px-4 py-2 text-sm font-medium border", station === s ? "bg-foreground text-background" : "bg-card")}>{s}</button>)}
       </div>
@@ -82,7 +82,7 @@ export default function Kitchen() {
                   </div>
                   <p className="text-xs text-muted-foreground">{TYPE_LABEL[t.orderType] ?? t.orderType}{t.tableNumber ? ` · Table ${t.tableNumber}` : ""}{scope ? "" : ` · ${t.branchName}`}</p>
                 </div>
-                <div className="text-right"><p className={cn("flex items-center gap-1 font-mono font-bold", late ? "text-rose-700" : warn ? "text-amber-700" : "")}><Timer className="h-4 w-4" />{m}m</p><Pill value={t.status} /></div>
+                <div className="text-right"><p className={cn("flex items-center gap-1 font-mono font-bold", late ? "text-rose-700" : warn ? "text-amber-700" : "")}><Timer className="h-4 w-4" />{since(t.createdAt)}</p><Pill value={t.status} /></div>
               </div>
               <div className="divide-y">
                 {t.items.map((it) => {

@@ -50,7 +50,7 @@ export default function Dashboard() {
         ))}
       </div>
       {d && (
-        <div className="mt-4 grid xl:grid-cols-3 gap-4">
+        <div className="mt-4 grid grid-cols-1 xl:grid-cols-3 gap-4">
           <Panel title="Sales by branch" className="xl:col-span-2">
             <div className="h-72 p-4">
               <ResponsiveContainer>

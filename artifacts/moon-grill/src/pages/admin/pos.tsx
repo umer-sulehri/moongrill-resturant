@@ -19,7 +19,7 @@ import { useStaff } from "@/lib/staff";
 import { returningGuest } from "@/lib/guest";
 import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
-import { pkr, uid, errMsg, orderCharges, orderLabel, leftToPay, PAY, ago, since, stageOf, isReady, isServed, todayLocal, METHOD_LABEL, QUICK_EXTRA } from "@/lib/format";
+import { pkr, uid, errMsg, orderCharges, orderLabel, leftToPay, PAY, ago, since, stageOf, isReady, isServed, todayLocal, METHOD_LABEL, QUICK_EXTRA, clock } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -121,7 +121,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
       // A table is only held from 2 hours before the booking until 2 hours after it.
       const [h, m] = r.timeSlot.split(":").map(Number);
       if (["pending", "confirmed"].includes(r.status) && r.tableName && !(Math.abs(h * 60 + m - now) >= 120))
-        map.set(r.tableName, `${r.customerName}, ${r.timeSlot}`);
+        map.set(r.tableName, `${r.customerName}, ${clock(r.timeSlot)}`);
     }
     for (const t of tables) if (t.status === "reserved" && !map.has(t.name)) map.set(t.name, "a guest");
     return map;
