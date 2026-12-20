@@ -9,7 +9,6 @@ import { DishImage } from "@/components/dish-image";
 import { ItemCustomizer } from "@/components/item-customizer";
 import { useStore } from "@/lib/store";
 import { pkr } from "@/lib/format";
-import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
 const SERVICES: { v: GetBranchMenuServiceType | ""; l: string }[] = [
@@ -53,9 +52,8 @@ function DishCard({ it, onAdd }: { it: CustomerMenuItem; onAdd: (it: CustomerMen
 }
 
 export default function MenuPage() {
-  const { branchId, addLine, setBranchPickerOpen } = useStore();
+  const { branchId, addLine, setBranchPickerOpen, setCartOpen } = useStore();
   const { branch } = useCurrentBranch();
-  const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [svc, setSvc] = useState<GetBranchMenuServiceType | "">("");
   const [active, setActive] = useState<number | null>(null);
@@ -116,7 +114,7 @@ export default function MenuPage() {
     if (it.variants.length || it.addonGroups.length) return setOpen(it);
     if (!branchId) return;
     addLine({ branchId, menuItemId: it.id, name: it.name, imageUrl: it.imageUrl, variantId: null, variantName: null, addonOptionIds: [], addonLabels: [], unitPrice: it.price, quantity: 1, specialInstructions: "" });
-    toast({ title: "Added to your order", description: it.name });
+    setCartOpen(true);
   }
 
   return (
@@ -177,7 +175,7 @@ export default function MenuPage() {
       <ItemCustomizer item={open} open={!!open} onOpenChange={(v) => !v && setOpen(null)} onAdd={(l) => {
         if (!branchId) return;
         addLine({ ...l, branchId });
-        toast({ title: "Added to your order", description: `${l.quantity} x ${l.name}${l.variantName ? ` (${l.variantName})` : ""}` });
+        setCartOpen(true);
       }} />
     </SiteLayout>
   );

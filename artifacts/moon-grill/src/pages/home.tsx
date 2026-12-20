@@ -150,7 +150,6 @@ function MenuPreview() {
   const { data, isLoading } = useBranchMenu();
   const { branch } = useCurrentBranch();
   const { addLine, branchId, setCartOpen } = useStore();
-  const { toast } = useToast();
   const [open, setOpen] = useState<CustomerMenuItem | null>(null);
   const items = (data?.items ?? []).filter((i) => i.isAvailable).sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || Number(!!b.imageUrl) - Number(!!a.imageUrl) || Number(b.isPopular) - Number(a.isPopular)).slice(0, 8);
   return (
@@ -182,7 +181,6 @@ function MenuPreview() {
       <ItemCustomizer item={open} open={!!open} onOpenChange={(v) => !v && setOpen(null)} onAdd={(l) => {
         if (!branchId) return;
         addLine({ ...l, branchId });
-        toast({ title: "Added to your order", description: `${l.quantity} x ${l.name}` });
         setCartOpen(true);
       }} />
     </section>

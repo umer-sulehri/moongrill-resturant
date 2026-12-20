@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useLocation, useParams } from "wouter";
-import { useTrackOrder, getTrackOrderQueryKey } from "@workspace/api-client-react";
+import { useTrackOrder, getTrackOrderQueryKey, type Order } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Check, Search, Clock, ChefHat, Package, Truck, CircleCheck, Receipt } from "lucide-react";
 import { SiteLayout, PageHead } from "@/components/site-layout";
@@ -11,12 +12,47 @@ import { pkr, METHOD_LABEL, TYPE_LABEL, advancePaid, leftToPay, niceTime } from 
 import { cn } from "@/lib/utils";
 import { recentOrders } from "@/lib/recent-orders";
 
+function OrderItems({ o }: { o: Order }) {
+  return (
+    <div className="divide-y">
+      {o.items.map((it) => (
+        <div key={it.id} className="py-3 flex justify-between gap-4">
+          <div><p className="font-medium">{it.quantity} x {it.itemName}{it.variantName ? ` (${it.variantName})` : ""}</p>
+            {it.addons.length > 0 && <p className="text-xs text-muted-foreground">{it.addons.map((a) => a.optionName).join(", ")}</p>}
+            {it.specialInstructions && <p className="text-xs italic text-muted-foreground">"{it.specialInstructions}"</p>}</div>
+          <span className="whitespace-nowrap text-sm">{pkr(it.lineTotal)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OrderTotals({ o }: { o: Order }) {
+  return (
+    <>
+      <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{pkr(o.subtotal)}</span></div>
+      {o.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span>- {pkr(o.discountAmount)}</span></div>}
+      {o.taxAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{pkr(o.taxAmount)}</span></div>}
+      {o.serviceChargeAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Service</span><span>{pkr(o.serviceChargeAmount)}</span></div>}
+      {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
+      {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
+      <div className="flex justify-between font-display text-xl pt-2 border-t"><span>Total</span><span className="text-primary">{pkr(o.grandTotal)}</span></div>
+      {advancePaid(o) > 0 && <div className="flex justify-between text-emerald-700"><span>Advance paid</span><span>{pkr(advancePaid(o))}</span></div>}
+      {advancePaid(o) > 0 && o.paymentStatus !== "verified" && <div className="flex justify-between font-medium"><span>Left to pay</span><span>{pkr(leftToPay(o))}</span></div>}
+    </>
+  );
+}
+
 export default function Track() {
   const params = useParams<{ orderNumber?: string }>();
   const [, nav] = useLocation();
   const [q, setQ] = useState(params.orderNumber ?? "");
   const num = params.orderNumber ?? "";
-  const isNew = new URLSearchParams(window.location.search).get("new") === "1";
+  const [placed] = useState(() => (new URLSearchParams(window.location.search).get("new") === "1" ? num : ""));
+  const isNew = !!num && placed === num;
+  const [showOrder, setShowOrder] = useState(true);
+  /** Closing also tidies the address, so a refresh does not open it again. */
+  const closeOrder = () => { setShowOrder(false); window.history.replaceState(null, "", window.location.pathname); };
   const { data: o, isLoading, isError, refetch } = useTrackOrder(num, { query: { enabled: !!num, queryKey: getTrackOrderQueryKey(num), refetchInterval: 15000 } });
 
   const steps = [
@@ -40,6 +76,23 @@ export default function Track() {
         </section>
       ) : (
         <PageHead eyebrow="Live tracking" title="Track your order" sub="Type the order number you got after ordering." />
+      )}
+      {isNew && o && (
+        <Dialog open={showOrder} onOpenChange={(v) => !v && closeOrder()}>
+          <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-md flex-col gap-0 rounded-2xl bg-card p-0" data-testid="order-popup">
+            <div className="border-b p-5 text-center">
+              <CircleCheck className="mx-auto h-9 w-9 text-emerald-600" />
+              <DialogTitle className="mt-1 font-display text-3xl">Your order is placed</DialogTitle>
+              <DialogDescription className="text-sm text-muted-foreground"><b className="font-mono text-foreground">{o.orderNumber}</b> · {TYPE_LABEL[o.orderType]}</DialogDescription>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2"><OrderItems o={o} /></div>
+            <div className="space-y-1.5 border-t p-5 text-sm">
+              <OrderTotals o={o} />
+              <p className="text-muted-foreground">Payment: {METHOD_LABEL[o.paymentMethod]}</p>
+              <Button className="!mt-4 h-12 w-full rounded-full text-base" onClick={closeOrder} data-testid="button-follow-order">Follow my order</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
       <div className="mx-auto max-w-4xl px-4 py-10">
         <form className="flex gap-2 max-w-md mx-auto mb-10" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/orders/${q.trim()}`); }}>
@@ -81,28 +134,11 @@ export default function Track() {
             <div className="grid md:grid-cols-[1.4fr_1fr] gap-6">
               <div className="rounded-2xl border bg-card p-6">
                 <h3 className="font-display text-2xl mb-4">Items</h3>
-                <div className="divide-y">
-                  {o.items.map((it) => (
-                    <div key={it.id} className="py-3 flex justify-between gap-4">
-                      <div><p className="font-medium">{it.quantity} x {it.itemName}{it.variantName ? ` (${it.variantName})` : ""}</p>
-                        {it.addons.length > 0 && <p className="text-xs text-muted-foreground">{it.addons.map((a) => a.optionName).join(", ")}</p>}
-                        {it.specialInstructions && <p className="text-xs italic text-muted-foreground">"{it.specialInstructions}"</p>}</div>
-                      <span className="text-sm">{pkr(it.lineTotal)}</span>
-                    </div>
-                  ))}
-                </div>
+                <OrderItems o={o} />
               </div>
               <div className="rounded-2xl border bg-card p-6 text-sm space-y-2">
                 <h3 className="font-display text-2xl mb-2">Totals</h3>
-                <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{pkr(o.subtotal)}</span></div>
-                {o.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span>- {pkr(o.discountAmount)}</span></div>}
-                {o.taxAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Tax</span><span>{pkr(o.taxAmount)}</span></div>}
-                {o.serviceChargeAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Service</span><span>{pkr(o.serviceChargeAmount)}</span></div>}
-                {o.extraCharges?.map((c) => <div key={c.id} className="flex justify-between"><span>{c.name}</span><span>{pkr(c.amount)}</span></div>)}
-                {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span>{pkr(o.deliveryFee)}</span></div>}
-                <div className="flex justify-between font-display text-xl pt-2 border-t"><span>Total</span><span className="text-primary">{pkr(o.grandTotal)}</span></div>
-                {advancePaid(o) > 0 && <div className="flex justify-between text-emerald-700"><span>Advance paid</span><span>{pkr(advancePaid(o))}</span></div>}
-                {advancePaid(o) > 0 && o.paymentStatus !== "verified" && <div className="flex justify-between font-medium"><span>Left to pay</span><span>{pkr(leftToPay(o))}</span></div>}
+                <OrderTotals o={o} />
                 <div className="pt-3 border-t mt-3"><p className="text-muted-foreground">Payment</p><p className="font-medium">{METHOD_LABEL[o.paymentMethod]}</p>{o.paymentVerificationNote && <p className="text-xs text-muted-foreground mt-1">{o.paymentVerificationNote}</p>}</div>
                 {o.deliveryAddress && <div className="pt-2"><p className="text-muted-foreground">Deliver to</p><p>{o.deliveryAddress}{o.deliveryZone ? ` (${o.deliveryZone})` : ""}</p></div>}
                 {o.tableNumber && <div className="pt-2"><p className="text-muted-foreground">Table</p><p>{o.tableNumber}</p></div>}

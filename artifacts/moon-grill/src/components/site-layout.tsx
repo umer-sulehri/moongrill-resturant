@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useGetHomepageContent, useListBranches, type Branch } from "@workspace/api-client-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -106,6 +106,13 @@ function BranchPicker() {
 
 function CartDrawer() {
   const { cart, cartOpen, setCartOpen, setQty, removeLine, subtotal } = useStore();
+  const list = useRef<HTMLDivElement>(null);
+  // The dish just added is the last one, so bring it into view.
+  useEffect(() => {
+    if (!cartOpen) return;
+    const t = requestAnimationFrame(() => list.current?.scrollTo(0, list.current.scrollHeight));
+    return () => cancelAnimationFrame(t);
+  }, [cartOpen, cart.length]);
   const [, nav] = useLocation();
   return (
     <Sheet open={cartOpen} onOpenChange={setCartOpen}>
@@ -114,7 +121,7 @@ function CartDrawer() {
           <SheetTitle className="font-display text-3xl">Your order</SheetTitle>
           <p className="text-sm text-muted-foreground">{cart.length ? `${cart.length} dish${cart.length > 1 ? "es" : ""} on the table` : "Nothing on the grill yet"}</p>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div ref={list} className="flex-1 overflow-y-auto p-4 space-y-3">
           {cart.length === 0 && (
             <div className="text-center py-16">
               <Moon className="h-12 w-12 mx-auto text-accent" />
@@ -150,6 +157,7 @@ function CartDrawer() {
             <div className="flex justify-between text-lg"><span>Subtotal</span><span className="font-semibold" data-testid="text-cart-subtotal">{pkr(subtotal)}</span></div>
             <p className="text-xs text-muted-foreground">Taxes, service and delivery calculated at checkout.</p>
             <Button className="w-full h-12 rounded-full text-base" data-testid="button-checkout" onClick={() => { setCartOpen(false); nav("/checkout"); }}>Proceed to checkout</Button>
+            <Button variant="outline" className="w-full h-12 rounded-full text-base" data-testid="button-add-more" onClick={() => setCartOpen(false)}>Add more dishes</Button>
           </div>
         )}
       </SheetContent>
