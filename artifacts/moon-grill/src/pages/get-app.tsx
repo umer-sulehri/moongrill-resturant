@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Share, Smartphone } from "lucide-react";
+import { Compass, Download, Share, Smartphone } from "lucide-react";
 import { SiteLayout, PageHead } from "@/components/site-layout";
 import { QrCode } from "@/components/qr-code";
 import { Button } from "@/components/ui/button";
@@ -73,16 +73,17 @@ function Iphone() {
   return (
     <section className="rounded-2xl border bg-card p-6" data-testid="app-iphone">
       <h2 className="font-display text-3xl">iPhone</h2>
-      <p className="mt-2 text-sm text-muted-foreground">There is nothing to download. Put Moon Grill on your Home Screen and it opens like an app.</p>
+      <p className="mt-2 text-sm text-muted-foreground">On iPhone you add the app from Safari, without a download. Do these 4 steps.</p>
       <ol className="mt-5 space-y-6">
-        <Step n={1} title="Open the page you want, in Safari">
+        <Step n={1} title="Open this page in Safari">Opened it by scanning the code? Tap the compass <Compass className="inline h-5 w-5 align-text-bottom text-foreground" aria-label="Safari" /> at the bottom of the screen. Already in Safari? Go to step 2.</Step>
+        <Step n={2} title="Tap how you will use it">
           <div className="mt-2 grid grid-cols-2 gap-2">
             <Button asChild variant="outline" className="h-12 rounded-full"><Link href="/">Order food</Link></Button>
             <Button asChild variant="outline" className="h-12 rounded-full"><Link href="/admin">I work here</Link></Button>
           </div>
         </Step>
-        <Step n={2} title="Tap Share"><span className="inline-flex items-center gap-1.5">It looks like this: <Share className="h-5 w-5 text-foreground" aria-label="a box with an arrow going up" /></span></Step>
-        <Step n={3} title="Tap Add to Home Screen">Then tap <b className="text-foreground">Add</b>. The Moon Grill icon is now on your phone.</Step>
+        <Step n={3} title="Tap Share"><span className="inline-flex items-center gap-1.5">It looks like this: <Share className="h-5 w-5 text-foreground" aria-label="a box with an arrow going up" /></span></Step>
+        <Step n={4} title="Tap Add to Home Screen">Scroll down the list if you do not see it. Then tap <b className="text-foreground">Add</b>. The Moon Grill icon is now on your phone.</Step>
       </ol>
     </section>
   );
