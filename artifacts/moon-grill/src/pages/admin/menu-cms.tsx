@@ -22,6 +22,7 @@ import { opsApi } from "@/lib/ops-api";
 import { pkr, slugify, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { Field } from "@/components/field";
 import { DishImage } from "@/components/dish-image";
 
 const STATIONS = ["Grill", "Karahi & Desi", "Main Kitchen", "Fast Food", "Drinks & Desserts"];
@@ -51,7 +52,7 @@ function ImageField({ value, onChange }: { value: string; onChange: (v: string) 
     <div className="flex gap-3 items-start">
       <DishImage url={value} name="" className="h-16 w-16 shrink-0 rounded-lg border" />
       <div className="flex-1 space-y-2">
-        <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="/images/dish.jpg or upload" />
+        <Field label="Picture address (fills in when you upload)"><Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="/images/dish.jpg or upload" /></Field>
         <label className="inline-flex items-center gap-1.5 text-xs text-primary cursor-pointer"><Upload className="h-3.5 w-3.5" />{uploading ? "Uploading..." : "Upload image"}
           <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { onChange(await upload(f)); } catch (er) { toast({ title: "Upload failed", description: errMsg(er), variant: "destructive" }); } }} />
         </label>
@@ -178,8 +179,8 @@ function Products() {
   return (
     <Panel title="Dishes" action={<Button size="sm" onClick={openNew} data-testid="button-new-product"><Plus className="h-4 w-4 mr-1" />New dish</Button>}>
       <div className="p-3 flex flex-wrap gap-2 border-b">
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-9 w-56" />
-        <select value={cat ?? ""} onChange={(e) => setCat(e.target.value ? Number(e.target.value) : undefined)} className="h-9 rounded-md border bg-card px-2 text-sm"><option value="">All categories</option>{cats?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <Field label="Find a dish"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type its name" className="h-9 w-56" /></Field>
+        <Field label="Category"><select value={cat ?? ""} onChange={(e) => setCat(e.target.value ? Number(e.target.value) : undefined)} className="block h-9 rounded-md border bg-card px-2 text-sm"><option value="">All categories</option>{cats?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -222,10 +223,10 @@ function Products() {
             <div>
               <div className="flex items-center justify-between"><Label>Sizes (e.g. Full / Half)</Label><Button size="sm" variant="outline" onClick={() => setD({ ...d, variants: [...d.variants, { name: "", price: 0, isAvailable: true }] })} data-testid="button-add-variant"><Plus className="h-3.5 w-3.5 mr-1" />Size</Button></div>
               <div className="mt-2 space-y-2">{d.variants.map((v, i) => (
-                <div key={i} className="flex gap-2 items-center">
-                  <Input value={v.name} placeholder="Full" onChange={(e) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
-                  <Input type="number" value={v.price} className="w-32" onChange={(e) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x) })} />
-                  <Switch checked={v.isAvailable ?? true} onCheckedChange={(c) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, isAvailable: c } : x) })} />
+                <div key={i} className="flex gap-2 items-end">
+                  <Field label="Size name" className="flex-1"><Input value={v.name} placeholder="Full" onChange={(e) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} /></Field>
+                  <Field label="Price (Rs.)"><Input type="number" value={v.price} className="w-32" onChange={(e) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x) })} /></Field>
+                  <Field label="On sale"><span className="flex h-9 items-center"><Switch checked={v.isAvailable ?? true} onCheckedChange={(c) => setD({ ...d, variants: d.variants.map((x, j) => j === i ? { ...x, isAvailable: c } : x) })} /></span></Field>
                   <Button size="icon" aria-label="Remove" variant="ghost" onClick={() => setD({ ...d, variants: d.variants.filter((_, j) => j !== i) })}><X className="h-4 w-4" /></Button>
                 </div>
               ))}</div>
@@ -246,7 +247,7 @@ function Products() {
                     <label className="flex items-center gap-1.5"><Switch checked={s.dineInEnabled} onCheckedChange={(v) => setBs(b.id, { dineInEnabled: v })} />Dine</label>
                     <label className="flex items-center gap-1.5"><Switch checked={s.pickupEnabled} onCheckedChange={(v) => setBs(b.id, { pickupEnabled: v })} />Pickup</label>
                     <label className="flex items-center gap-1.5"><Switch checked={s.deliveryEnabled} onCheckedChange={(v) => setBs(b.id, { deliveryEnabled: v })} />Delivery</label>
-                    <Input type="number" placeholder="Other price" value={s.priceOverride ?? ""} onChange={(e) => setBs(b.id, { priceOverride: e.target.value ? Number(e.target.value) : null })} className="h-8 w-32 text-xs" />
+                    <Field label="Other price here (Rs.)"><Input type="number" placeholder="Same price" value={s.priceOverride ?? ""} onChange={(e) => setBs(b.id, { priceOverride: e.target.value ? Number(e.target.value) : null })} className="h-8 w-32 text-xs" /></Field>
                   </div>
                 );
               })}</div>
@@ -295,15 +296,15 @@ function AddonGroups() {
             <div><Label>Description</Label><Input value={g.description ?? ""} onChange={(e) => setG({ ...g, description: e.target.value })} /></div>
             <div className="flex gap-3 items-end">
               <label className="flex items-center gap-2 text-sm pb-2"><Switch checked={g.isRequired} onCheckedChange={(v) => setG({ ...g, isRequired: v })} />Required</label>
-              <div><Label>Min</Label><Input type="number" value={g.minSelect} onChange={(e) => setG({ ...g, minSelect: Number(e.target.value) })} className="w-20" /></div>
-              <div><Label>Max</Label><Input type="number" value={g.maxSelect} onChange={(e) => setG({ ...g, maxSelect: Number(e.target.value) })} className="w-20" /></div>
+              <div><Label>Choose at least</Label><Input type="number" value={g.minSelect} onChange={(e) => setG({ ...g, minSelect: Number(e.target.value) })} className="w-20" /></div>
+              <div><Label>Choose at most</Label><Input type="number" value={g.maxSelect} onChange={(e) => setG({ ...g, maxSelect: Number(e.target.value) })} className="w-20" /></div>
             </div>
             <div className="flex justify-between items-center"><Label>Options</Label><Button size="sm" variant="outline" onClick={() => setG({ ...g, options: [...g.options, { name: "", price: 0, isAvailable: true }] })}><Plus className="h-3.5 w-3.5 mr-1" />Option</Button></div>
             {g.options.map((o, i) => (
-              <div key={i} className="flex gap-2 items-center">
-                <Input value={o.name} placeholder="Extra cheese" onChange={(e) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
-                <Input type="number" value={o.price} className="w-28" onChange={(e) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x) })} />
-                <Switch checked={o.isAvailable ?? true} onCheckedChange={(c) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, isAvailable: c } : x) })} />
+              <div key={i} className="flex gap-2 items-end">
+                <Field label="Option name" className="flex-1"><Input value={o.name} placeholder="Extra cheese" onChange={(e) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} /></Field>
+                <Field label="Extra price (Rs.)"><Input type="number" value={o.price} className="w-28" onChange={(e) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x) })} /></Field>
+                <Field label="On sale"><span className="flex h-9 items-center"><Switch checked={o.isAvailable ?? true} onCheckedChange={(c) => setG({ ...g, options: g.options.map((x, j) => j === i ? { ...x, isAvailable: c } : x) })} /></span></Field>
                 <Button size="icon" aria-label="Remove" variant="ghost" onClick={() => setG({ ...g, options: g.options.filter((_, j) => j !== i) })}><X className="h-4 w-4" /></Button>
               </div>
             ))}
@@ -343,20 +344,20 @@ function Subcategories() {
 
   return (
     <Panel title={`Subcategories (${subs.length})`}>
-      <div className="p-4 border-b flex flex-wrap gap-2 items-center">
-        <select
+      <div className="p-4 border-b flex flex-wrap gap-2 items-end">
+        <Field label="Category"><select
           value={catId || cats[0]?.id || ""}
           onChange={(e) => setCatId(Number(e.target.value))}
-          className="h-9 rounded-md border bg-background px-3 text-sm"
+          className="block h-9 rounded-md border bg-background px-3 text-sm"
         >
           {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <Input
+        </select></Field>
+        <Field label="New subcategory name" className="w-full max-w-xs"><Input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Pizza, Burgers, Sandwiches, Karahi, Biryani"
-          className="max-w-xs h-9"
-        />
+          placeholder="e.g. Chicken Karahi"
+          className="h-9"
+        /></Field>
         <Button size="sm" onClick={() => name.trim() && createSub.mutate()} disabled={createSub.isPending || !name.trim()}>
           <Plus className="h-4 w-4 mr-1" /> Add Subcategory
         </Button>

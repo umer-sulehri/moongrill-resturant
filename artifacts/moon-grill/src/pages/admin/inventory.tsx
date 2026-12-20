@@ -9,6 +9,7 @@ import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { rs, niceDate } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
+import { Field } from "@/components/field";
 import { AlertTriangle, Clock, Package, Plus, Trash2, ArrowDownUp, Pencil, X, Send } from "lucide-react";
 
 const UNITS = ["kg", "g", "litre", "ml", "piece", "pack"];
@@ -148,9 +149,9 @@ export default function InventoryPage() {
       }
     >
       {chosen === null && branches.length > 1 && (
-        <select aria-label="Branch" value={scope ?? ""} onChange={(e) => setPicked(Number(e.target.value))} className="mb-4 h-10 rounded-lg border bg-card px-3 text-sm font-medium">
+        <Field label="Branch" className="mb-4 w-fit"><select aria-label="Branch" value={scope ?? ""} onChange={(e) => setPicked(Number(e.target.value))} className="block h-10 rounded-lg border bg-card px-3 text-sm font-medium">
           {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select>
+        </select></Field>
       )}
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
@@ -290,8 +291,8 @@ export default function InventoryPage() {
         <Panel
           title="Raw materials in the main store"
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <select
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Category"><select
                 value={selectedCat}
                 onChange={(e) => setSelectedCat(e.target.value)}
                 className="h-8 rounded-md border bg-background px-2 text-xs"
@@ -300,13 +301,13 @@ export default function InventoryPage() {
                 {categories.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
-              </select>
-              <input
+              </select></Field>
+              <Field label="Add a new category"><input
                 value={newRawCat}
                 onChange={(e) => setNewRawCat(e.target.value)}
-                placeholder="New category..."
+                placeholder="e.g. Spices"
                 className="h-8 w-32 rounded-md border bg-background px-2 text-xs"
-              />
+              /></Field>
               <button
                 onClick={async () => {
                   if (!newRawCat.trim()) return;

@@ -528,7 +528,7 @@ export const erpApi = {
   getDesktop: () => req<DesktopInfo>("/desktop"),
   createStaffUser: (body: { username: string; fullName: string; email?: string | null; password: string; roleId: number; branchId?: number | null; app?: "web" | "desktop" }) =>
     req("/auth/users", { method: "POST", body: JSON.stringify(body) }),
-  updateStaffUser: (id: number, body: { roleId?: number; branchId?: number; password?: string; isActive?: boolean }) =>
+  updateStaffUser: (id: number, body: { username?: string; fullName?: string; roleId?: number; branchId?: number | null; password?: string; isActive?: boolean }) =>
     req(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteStaffUser: (id: number) => req<{ deleted: boolean }>(`/auth/users/${id}`, { method: "DELETE" }),
 

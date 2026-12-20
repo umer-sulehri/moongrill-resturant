@@ -8,6 +8,7 @@ import { erpApi, type HrResponse } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Printer, CheckCircle2, XCircle, Trash2, X } from "lucide-react";
+import { Field } from "@/components/field";
 import { Moon } from "@/components/pill";
 
 const DEPARTMENTS = ["Management", "Front of House", "Kitchen", "Inventory", "Delivery", "Finance", "HR"];
@@ -275,6 +276,7 @@ export default function EmployeesPage() {
                     <td className="px-4 py-3 font-mono font-semibold">{rs(e.baseSalary)}</td>
                     <td className="px-4 py-3">
                       <select
+                        aria-label={`Job of ${e.name}`}
                         value={e.roleId ?? ""}
                         onChange={(ev) => updateEmpRole.mutate({ id: e.id, roleId: ev.target.value ? Number(ev.target.value) : null })}
                         className="rounded-md border bg-background px-2 py-1 text-xs mr-2"
@@ -559,10 +561,10 @@ export default function EmployeesPage() {
           <div className="bg-card rounded-2xl border max-w-md w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4"><h3 className="font-display text-2xl">Mark attendance</h3><button aria-label="Close" onClick={() => setShowAtt(false)}><X className="h-5 w-5" /></button></div>
             <div className="space-y-3 text-xs">
-              <select value={attForm.employeeId} onChange={(e) => setAttForm({ ...attForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+              <Field label="Employee *"><select value={attForm.employeeId} onChange={(e) => setAttForm({ ...attForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="">Choose employee...</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.department})</option>)}
-              </select>
+              </select></Field>
               <div className="grid grid-cols-2 gap-2">
                 <label className="grid gap-1 font-medium">Day<input type="date" value={attForm.date} onChange={(e) => setAttForm({ ...attForm, date: e.target.value })} className="rounded-lg border px-3 py-2 bg-background" /></label>
                 <label className="grid gap-1 font-medium">Did they come?<select value={attForm.status} onChange={(e) => setAttForm({ ...attForm, status: e.target.value })} className="rounded-lg border px-3 py-2 bg-background">
@@ -573,7 +575,7 @@ export default function EmployeesPage() {
                 <label className="grid gap-1 font-medium">Hours worked<input type="number" placeholder="Hours worked" value={attForm.workingHours} onChange={(e) => setAttForm({ ...attForm, workingHours: e.target.value })} className="rounded-lg border px-3 py-2 bg-background" /></label>
                 <label className="grid gap-1 font-medium">Extra hours<input type="number" placeholder="Extra hours" value={attForm.overtimeHours} onChange={(e) => setAttForm({ ...attForm, overtimeHours: e.target.value })} className="rounded-lg border px-3 py-2 bg-background" /></label>
               </div>
-              <input placeholder="Notes" value={attForm.notes} onChange={(e) => setAttForm({ ...attForm, notes: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+              <Field label="Notes (optional)"><input placeholder="e.g. came late because of rain" value={attForm.notes} onChange={(e) => setAttForm({ ...attForm, notes: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowAtt(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
@@ -589,19 +591,19 @@ export default function EmployeesPage() {
           <div className="bg-card rounded-2xl border max-w-md w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4"><h3 className="font-display text-2xl">New leave</h3><button aria-label="Close" onClick={() => setShowLeave(false)}><X className="h-5 w-5" /></button></div>
             <div className="space-y-3 text-xs">
-              <select value={leaveForm.employeeId} onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+              <Field label="Employee *"><select value={leaveForm.employeeId} onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="">Choose employee...</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-              </select>
-              <select value={leaveForm.leaveType} onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+              </select></Field>
+              <Field label="Kind of leave"><select value={leaveForm.leaveType} onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="casual">Short leave</option><option value="sick">Sick leave</option><option value="annual">Yearly leave</option><option value="unpaid">Unpaid leave</option>
-              </select>
+              </select></Field>
               <div className="grid grid-cols-3 gap-2">
                 <label className="grid gap-1 font-medium">From<input type="date" value={leaveForm.startDate} onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value })} className="rounded-lg border px-2 py-2 bg-background" /></label>
                 <label className="grid gap-1 font-medium">To<input type="date" value={leaveForm.endDate} onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })} className="rounded-lg border px-2 py-2 bg-background" /></label>
                 <label className="grid gap-1 font-medium">Days<input type="number" min={1} placeholder="Days" value={leaveForm.days} onChange={(e) => setLeaveForm({ ...leaveForm, days: e.target.value })} className="rounded-lg border px-2 py-2 bg-background" /></label>
               </div>
-              <input placeholder="Reason" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+              <Field label="Reason"><input placeholder="e.g. family wedding" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowLeave(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
@@ -617,10 +619,10 @@ export default function EmployeesPage() {
           <div className="bg-card rounded-2xl border max-w-lg w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4"><h3 className="font-display text-2xl">Make a salary slip</h3><button aria-label="Close" onClick={() => setShowPayroll(false)}><X className="h-5 w-5" /></button></div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <select value={payForm.employeeId} onChange={(e) => setPayForm({ ...payForm, employeeId: e.target.value })} className="col-span-2 rounded-lg border px-3 py-2 bg-background">
+              <Field label="Employee *" className="col-span-2"><select value={payForm.employeeId} onChange={(e) => setPayForm({ ...payForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="">Choose employee...</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name} — Base {rs(e.baseSalary)}</option>)}
-              </select>
+              </select></Field>
               <div><label className="block mb-1">Month</label><input type="month" value={payForm.month} onChange={(e) => setPayForm({ ...payForm, month: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">Allowance (Rs.)</label><input type="number" value={payForm.allowances} onChange={(e) => setPayForm({ ...payForm, allowances: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">Extra hours</label><input type="number" value={payForm.overtimeHours} onChange={(e) => setPayForm({ ...payForm, overtimeHours: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>

@@ -185,8 +185,8 @@ export function ItemCustomizer({
                 ))}
 
                 <section>
-                  <h4 className="text-sm font-semibold mb-2">Cooking instructions</h4>
-                  <Textarea data-testid="input-instructions" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Less spicy, well done, no onions..." rows={2} />
+                  <label htmlFor="cooking-note" className="block text-sm font-semibold mb-2">Cooking instructions (optional)</label>
+                  <Textarea id="cooking-note" data-testid="input-instructions" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Less spicy, well done, no onions..." rows={2} />
                 </section>
               </div>
             </div>

@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Camera, CheckCircle2, CreditCard, FileImage, Plus, Printer, Trash2, Truck, X } from "lucide-react";
 import { PurchaseReceipt } from "@/components/purchase-receipt";
 import { useFileUpload } from "@/lib/upload";
+import { Field } from "@/components/field";
 import { img } from "@/lib/format";
 
 export default function PurchasingPage() {
@@ -476,8 +477,8 @@ export default function PurchasingPage() {
                 </div>
                 <div className="space-y-2">
                   {poForm.items.map((line, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2">
-                      <select
+                    <div key={idx} className="grid grid-cols-12 items-end gap-2">
+                      <Field label="Raw material" className="col-span-12 sm:col-span-5"><select
                         value={line.inventoryItemId}
                         onChange={(e) => {
                           const inv = invData?.items.find((i) => i.id === Number(e.target.value));
@@ -486,19 +487,19 @@ export default function PurchasingPage() {
                           if (inv) next[idx].unitCost = String(inv.unitCost);
                           setPoForm({ ...poForm, items: next });
                         }}
-                        className="col-span-5 rounded-lg border px-2 py-2 bg-background"
+                        className="w-full rounded-lg border px-2 py-2 bg-background"
                       >
                         <option value="">Choose item...</option>
                         {invData?.items.map((inv) => <option key={inv.id} value={inv.id}>{inv.name} ({inv.unit})</option>)}
-                      </select>
-                      <input type="number" placeholder="Amount" value={line.quantity} onChange={(e) => { const next = [...poForm.items]; next[idx].quantity = e.target.value; setPoForm({ ...poForm, items: next }); }} className="col-span-2 rounded-lg border px-2 py-2 bg-background" />
-                      <input type="number" placeholder="Price each" value={line.unitCost} onChange={(e) => { const next = [...poForm.items]; next[idx].unitCost = e.target.value; setPoForm({ ...poForm, items: next }); }} className="col-span-2 rounded-lg border px-2 py-2 bg-background" />
-                      <input type="date" value={line.expiryDate} onChange={(e) => { const next = [...poForm.items]; next[idx].expiryDate = e.target.value; setPoForm({ ...poForm, items: next }); }} className="col-span-3 rounded-lg border px-2 py-2 bg-background" />
+                      </select></Field>
+                      <Field label="Amount" className="col-span-3 sm:col-span-2"><input type="number" placeholder="Amount" value={line.quantity} onChange={(e) => { const next = [...poForm.items]; next[idx].quantity = e.target.value; setPoForm({ ...poForm, items: next }); }} className="w-full rounded-lg border px-2 py-2 bg-background" /></Field>
+                      <Field label="Price each (Rs.)" className="col-span-3 sm:col-span-2"><input type="number" placeholder="Price each" value={line.unitCost} onChange={(e) => { const next = [...poForm.items]; next[idx].unitCost = e.target.value; setPoForm({ ...poForm, items: next }); }} className="w-full rounded-lg border px-2 py-2 bg-background" /></Field>
+                      <Field label="Use before" className="col-span-6 sm:col-span-3"><input type="date" value={line.expiryDate} onChange={(e) => { const next = [...poForm.items]; next[idx].expiryDate = e.target.value; setPoForm({ ...poForm, items: next }); }} className="w-full rounded-lg border px-2 py-2 bg-background" /></Field>
                     </div>
                   ))}
                 </div>
               </div>
-              <input placeholder="Supplier bill number (optional)" value={poForm.invoiceNumber} onChange={(e) => setPoForm({ ...poForm, invoiceNumber: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+              <Field label="Supplier bill number (optional)"><input placeholder="e.g. INV-2041" value={poForm.invoiceNumber} onChange={(e) => setPoForm({ ...poForm, invoiceNumber: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowPO(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
@@ -563,14 +564,14 @@ export default function PurchasingPage() {
             </div>
             <p className="text-xs text-muted-foreground mb-3">Left to pay: <strong className="font-mono text-foreground">{rs(payModal.outstanding)}</strong></p>
             <div className="space-y-3 text-xs">
-              <input type="number" placeholder="How much (Rs.)" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <select value={payForm.paymentMethod} onChange={(e) => setPayForm({ ...payForm, paymentMethod: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+              <Field label="How much do you pay? (Rs.)"><input type="number" placeholder="e.g. 15000" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
+              <Field label="How do you pay?"><select value={payForm.paymentMethod} onChange={(e) => setPayForm({ ...payForm, paymentMethod: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="bank">Bank transfer</option>
                 <option value="cash">Cash</option>
                 <option value="mobile_wallet">Mobile wallet (Raast, EasyPaisa)</option>
-              </select>
-              <input placeholder="Receipt number (optional)" value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <input placeholder="Note" value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
+              </select></Field>
+              <Field label="Receipt number (optional)"><input placeholder="e.g. TX-88123" value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
+              <Field label="Note (optional)"><input placeholder="e.g. paid half now" value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setPayModal(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>

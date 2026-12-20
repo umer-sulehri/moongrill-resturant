@@ -145,9 +145,10 @@ export default function MenuPage() {
       </section>
       <div className="sticky top-16 sm:top-[72px] z-30 bg-background border-b">
         <div className="mx-auto max-w-7xl px-3 pt-3 sm:px-4">
+          <label htmlFor="menu-search" className="mb-1 block text-sm font-medium">Find a dish</label>
           <div className="relative md:max-w-md">
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a dish, e.g. karahi" aria-label="Search any dish" className="h-11 rounded-full bg-card pl-11 pr-11 text-base" data-testid="input-menu-search" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} id="menu-search" placeholder="Type its name, e.g. karahi" className="h-11 rounded-full bg-card pl-11 pr-11 text-base" data-testid="input-menu-search" />
             {search && <button onClick={() => setSearch("")} aria-label="Clear search" className="absolute right-1 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center"><X className="h-4 w-4" /></button>}
           </div>
         </div>

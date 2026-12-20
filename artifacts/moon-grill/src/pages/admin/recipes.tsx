@@ -5,6 +5,7 @@ import { AdminLayout, Panel } from "@/components/admin-layout";
 import { erpApi } from "@/lib/erp-api";
 import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
+import { Field } from "@/components/field";
 import { Plus, Trash2, UtensilsCrossed, TrendingUp, Clock, X } from "lucide-react";
 
 export default function RecipesPage() {
@@ -230,22 +231,22 @@ export default function RecipesPage() {
                 </div>
                 <div className="space-y-2">
                   {form.ingredients.map((row, idx) => (
-                    <div key={idx} className="flex gap-2">
-                      <select
+                    <div key={idx} className="flex items-end gap-2">
+                      <Field label="Raw material" className="flex-1"><select
                         value={row.inventoryItemId}
                         onChange={(e) => {
                           const next = [...form.ingredients];
                           next[idx].inventoryItemId = e.target.value;
                           setForm({ ...form, ingredients: next });
                         }}
-                        className="flex-1 rounded-lg border px-3 py-2 bg-background"
+                        className="w-full rounded-lg border px-3 py-2 bg-background"
                       >
                         <option value="">Choose...</option>
                         {inventory?.items.map((inv) => (
                           <option key={inv.id} value={inv.id}>{inv.name} ({inv.unit} · {rs(inv.unitCost)})</option>
                         ))}
-                      </select>
-                      <input
+                      </select></Field>
+                      <Field label="Amount"><input
                         type="number"
                         step="0.01"
                         value={row.quantity}
@@ -254,9 +255,9 @@ export default function RecipesPage() {
                           next[idx].quantity = e.target.value;
                           setForm({ ...form, ingredients: next });
                         }}
-                        className="w-24 rounded-lg border px-3 py-2 bg-background"
+                        className="block w-24 rounded-lg border px-3 py-2 bg-background"
                         placeholder="Amount"
-                      />
+                      /></Field>
                     </div>
                   ))}
                 </div>

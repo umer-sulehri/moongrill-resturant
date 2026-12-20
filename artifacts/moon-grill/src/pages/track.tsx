@@ -10,6 +10,7 @@ import { SiteLayout, PageHead } from "@/components/site-layout";
 import { Pill } from "@/components/pill";
 import { pkr, METHOD_LABEL, TYPE_LABEL, advancePaid, leftToPay, niceTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Field } from "@/components/field";
 import { recentOrders } from "@/lib/recent-orders";
 
 function OrderItems({ o }: { o: Order }) {
@@ -95,8 +96,8 @@ export default function Track() {
         </Dialog>
       )}
       <div className="mx-auto max-w-4xl px-4 py-10">
-        <form className="flex gap-2 max-w-md mx-auto mb-10" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/orders/${q.trim()}`); }}>
-          <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Order number" placeholder="e.g. MG-2612-AB23CD" className="h-11 rounded-full bg-card" data-testid="input-track" />
+        <form className="flex items-end gap-2 max-w-md mx-auto mb-10" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/orders/${q.trim()}`); }}>
+          <Field label="Order number" className="flex-1 text-sm"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MG-2612-AB23CD" className="h-11 rounded-full bg-card" data-testid="input-track" /></Field>
           <Button type="submit" className="h-11 rounded-full px-5" data-testid="button-track"><Search className="h-4 w-4 mr-1" />Track</Button>
         </form>
         {!num && recentOrders().length > 0 && (

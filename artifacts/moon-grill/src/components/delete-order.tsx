@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { erpApi } from "@/lib/erp-api";
 import { errMsg, orderLabel, pkr, receivedFor, TYPE_LABEL } from "@/lib/format";
+import { Field } from "@/components/field";
 import { cn } from "@/lib/utils";
 
 const REASONS = ["Wrong order", "Made twice", "Guest left", "Test order"];
@@ -53,7 +54,7 @@ export function DeleteOrderDialog({ order, onClose, onDeleted }: { order: Order;
               <button key={r} type="button" aria-pressed={reason === r} onClick={() => setReason(r)} className={cn("min-h-10 rounded-full border px-4 text-sm", reason === r ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-secondary")}>{r}</button>
             ))}
           </div>
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Or write another reason" aria-label="Reason" data-testid="input-delete-reason" />
+          <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Or write another reason" aria-label="Reason" data-testid="input-delete-reason" /></Field>
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="outline" onClick={onClose} disabled={del.isPending}>Keep order</Button>
             <Button type="submit" variant="destructive" disabled={!reason.trim() || del.isPending} data-testid="button-confirm-delete">{del.isPending ? "Deleting..." : "Delete order"}</Button>

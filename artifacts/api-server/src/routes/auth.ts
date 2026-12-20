@@ -336,11 +336,12 @@ router.post("/auth/users", async (req: Request, res: Response) => {
 });
 
 const UpdateUserSchema = z.object({
+  username: CreateUserSchema.shape.username.optional(),
+  fullName: CreateUserSchema.shape.fullName.optional(),
   roleId: z.number().int().optional(),
   password: Password.optional(),
   isActive: z.boolean().optional(),
-  /** Desktop logins only. */
-  branchId: z.number().int().optional(),
+  branchId: z.number().int().nullable().optional(),
 });
 
 router.patch("/auth/users/:id", async (req: Request, res: Response) => {
@@ -396,15 +397,59 @@ router.patch("/auth/users/:id", async (req: Request, res: Response) => {
         });
       return;
     }
-    const updates: Record<string, unknown> = {};
-    if (parsed.data.roleId !== undefined) updates.roleId = parsed.data.roleId;
-    if (parsed.data.branchId !== undefined && target.app === "desktop")
-      updates.branchId = parsed.data.branchId;
+    const { username, fullName, roleId, branchId } = parsed.data;
+    if (
+      !session.canAccessAllBranches &&
+      (username !== undefined || fullName !== undefined || branchId !== undefined)
+    ) {
+      res.status(403).json({
+        error: "Only a Super Admin can change the name, username or branch of a login.",
+      });
+      return;
+    }
+    // Without a branch nobody but a Super Admin can open anything.
+    if (
+      session.canAccessAllBranches &&
+      (branchId !== undefined || (roleId ?? target.roleId) !== target.roleId)
+    ) {
+      const [[role], [branch]] = await Promise.all([
+        db.select().from(rolesTable).where(eq(rolesTable.id, roleId ?? target.roleId)),
+        db
+          .select()
+          .from(branchesTable)
+          .where(eq(branchesTable.id, (branchId === undefined ? target.branchId : branchId) ?? 0)),
+      ]);
+      if (role?.slug !== "super-admin" && !branch) {
+        res.status(400).json({ error: "Choose the branch." });
+        return;
+      }
+    }
+    const newUsername = username?.toLowerCase();
+    if (newUsername && newUsername !== target.username) {
+      const [taken] = await db
+        .select({ id: staffUsersTable.id })
+        .from(staffUsersTable)
+        .where(eq(staffUsersTable.username, newUsername));
+      if (taken) {
+        res.status(409).json({ error: "That username is already used. Choose another one." });
+        return;
+      }
+    }
+    const updates: Partial<typeof staffUsersTable.$inferInsert> = {
+      username: newUsername,
+      fullName,
+      roleId,
+      branchId,
+    };
     if (parsed.data.password)
       updates.passwordHash = hashPassword(parsed.data.password);
     if (parsed.data.isActive !== undefined)
       updates.isActive = parsed.data.isActive;
 
+    if (Object.values(updates).every((v) => v === undefined)) {
+      res.status(400).json({ error: "Nothing to change." });
+      return;
+    }
     const [updated] = await db
       .update(staffUsersTable)
       .set(updates)

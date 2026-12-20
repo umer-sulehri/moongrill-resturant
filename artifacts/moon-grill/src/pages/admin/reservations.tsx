@@ -20,6 +20,7 @@ import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { STATUS_TONE, label, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
+import { Field } from "@/components/field";
 import { cn } from "@/lib/utils";
 
 const TSTAT: RestaurantTableStatus[] = ["available", "reserved", "occupied", "cleaning", "unavailable"];
@@ -442,7 +443,7 @@ export default function AdminReservations() {
           title="All tables"
           action={
             <div className="flex items-center gap-2">
-              <Label className="text-xs text-muted-foreground hidden sm:inline">Hall:</Label>
+              <Label className="text-xs text-muted-foreground">Hall</Label>
               <select
                 value={selectedFloorFilter}
                 onChange={(e) => setSelectedFloorFilter(e.target.value)}
@@ -488,6 +489,7 @@ export default function AdminReservations() {
                       <td className="px-4 py-3 text-muted-foreground">{t.waiterName || "—"}</td>
                       <td className="px-4 py-3">
                         <select
+                          aria-label={`Table ${t.name} now`}
                           value={t.status}
                           onChange={(e) => updT.mutate({ id: t.id, data: { status: e.target.value as RestaurantTableStatus } }, { onSuccess: invT, onError: err })}
                           className={cn("h-7 rounded-md border px-2 text-xs font-medium", STATUS_TONE[t.status])}
@@ -566,19 +568,19 @@ export default function AdminReservations() {
           title="Bookings"
           action={
             <div className="flex flex-wrap gap-2 items-center">
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 w-36 text-xs" data-testid="filter-res-date" />
-              <select value={bookingTypeFilter} onChange={(e) => setBookingTypeFilter(e.target.value)} className="h-8 rounded-md border bg-card px-2 text-xs">
+              <Field label="Day"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 w-36 text-xs" data-testid="filter-res-date" /></Field>
+              <Field label="Kind"><select value={bookingTypeFilter} onChange={(e) => setBookingTypeFilter(e.target.value)} className="block h-8 rounded-md border bg-card px-2 text-xs">
                 <option value="">All kinds</option>
                 {BOOKING_TYPES.map((bt) => (
                   <option key={bt} value={bt}>{bt}</option>
                 ))}
-              </select>
-              <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-8 rounded-md border bg-card px-2 text-xs">
+              </select></Field>
+              <Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)} className="block h-8 rounded-md border bg-card px-2 text-xs">
                 <option value="">All</option>
                 {["pending", "confirmed", "seated", "completed", "cancelled", "no_show"].map((s) => (
                   <option key={s} value={s}>{label(s)}</option>
                 ))}
-              </select>
+              </select></Field>
             </div>
           }
         >
@@ -611,11 +613,11 @@ export default function AdminReservations() {
                   {r.specialRequest && <p className="text-xs italic text-muted-foreground">Note: {r.specialRequest}</p>}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 items-center">
-                  <select
+                <div className="flex flex-wrap gap-1.5 items-end">
+                  <Field label="Table"><select
                     value={r.tableId ?? ""}
                     onChange={(e) => setRes(r.id, { tableId: e.target.value ? Number(e.target.value) : null })}
-                    className="h-8 rounded-md border bg-background text-xs px-2 font-medium"
+                    className="block h-8 rounded-md border bg-background text-xs px-2 font-medium"
                     data-testid={`select-assign-table-${r.id}`}
                   >
                     <option value="">Choose a table...</option>
@@ -627,7 +629,7 @@ export default function AdminReservations() {
                         </option>
                       );
                     })}
-                  </select>
+                  </select></Field>
                   {r.status === "pending" && <Button size="sm" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "confirmed" })}>Accept</Button>}
                   {["pending", "confirmed"].includes(r.status) && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setRes(r.id, { status: "seated" })}>Guests are here</Button>}
                   {r.status === "seated" && (

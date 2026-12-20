@@ -3,10 +3,11 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useListBranches } from "@workspace/api-client-react";
 import { AdminLayout, Panel, signInAs } from "@/components/admin-layout";
 import { useAdminScope } from "@/lib/store";
-import { erpApi, type RoleRecord } from "@/lib/erp-api";
+import { erpApi, type RoleRecord, type StaffUserRecord } from "@/lib/erp-api";
 import { useStaff } from "@/lib/staff";
+import { Field } from "@/components/field";
 import { useToast } from "@/hooks/use-toast";
-import { LogIn, ShieldCheck, Plus, Trash2, Check, UserCheck, X } from "lucide-react";
+import { LogIn, Pencil, ShieldCheck, Plus, Trash2, Check, UserCheck, X } from "lucide-react";
 
 export default function RolesPage() {
   const { activeRoleSlug, setActiveRoleSlug } = useAdminScope();
@@ -77,6 +78,7 @@ export default function RolesPage() {
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
+  const [editUser, setEditUser] = useState<StaffUserRecord | null>(null);
   const [deleteUser, setDeleteUser] = useState<{ id: number; username: string; fullName: string; roleName: string } | null>(null);
   const deleteStaffUser = useMutation({
     mutationFn: (id: number) => erpApi.deleteStaffUser(id),
@@ -87,6 +89,9 @@ export default function RolesPage() {
       qc.invalidateQueries({ queryKey: ["auth", "users"] });
     },
   });
+
+  // A Super Admin sees every branch; everyone else works in one.
+  const needsBranch = !!authData?.user?.canAccessAllBranches && !newUser.branchId && roles.find((r) => r.id === Number(newUser.roleId))?.slug !== "super-admin";
 
   const selectedRole: RoleRecord | null = roles.find((r) => r.id === selectedId) ?? roles[0] ?? null;
 
@@ -383,12 +388,13 @@ export default function RolesPage() {
             <tbody className="divide-y">
               {staffUsers.map((u) => {
                 const branchLabel =
-                  u.roleSlug === "super-admin" || u.branchId == null
+                  u.roleSlug === "super-admin"
                     ? "All branches"
+                    : u.branchId == null ? "No branch yet"
                     : branches.find((b) => b.id === u.branchId)?.name ?? `Branch #${u.branchId}`;
                 return (
                 <tr key={u.id} className="hover:bg-muted/30">
-                  <td className="px-4 py-3 font-mono font-semibold">{u.username}</td>
+                  <td className="px-4 py-3 font-mono font-semibold">{u.username}{!u.isActive && <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 font-sans text-[11px] font-medium text-rose-800">Off</span>}</td>
                   <td className="px-4 py-3">{u.fullName}</td>
                   <td className="px-4 py-3">
                     <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${u.roleSlug === "super-admin" ? "bg-primary/10 text-primary" : "bg-muted text-foreground"}`}>
@@ -397,6 +403,7 @@ export default function RolesPage() {
                   </td>
                   <td className="px-4 py-3">
                     <select
+                      aria-label={`Job of ${u.fullName}`}
                       value={u.roleId}
                       disabled={!isSuperAdmin && ["super-admin", "owner"].includes(u.roleSlug)}
                       onChange={(e) => updateStaffUser.mutate({ id: u.id, roleId: Number(e.target.value) })}
@@ -424,12 +431,22 @@ export default function RolesPage() {
                         Sign in as
                       </button>
                     )}
-                    <button
-                      onClick={() => { setResetPwdUser({ id: u.id, username: u.username }); setNewPassword(""); }}
-                      className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary hover:text-primary"
-                    >
-                      New password
-                    </button>
+                    {isSuperAdmin ? (
+                      <button
+                        data-testid={`edit-user-${u.username}`}
+                        onClick={() => setEditUser(u)}
+                        className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] hover:border-primary hover:text-primary"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => { setResetPwdUser({ id: u.id, username: u.username }); setNewPassword(""); }}
+                        className="rounded-md border px-2.5 py-1 text-[11px] hover:border-primary hover:text-primary"
+                      >
+                        New password
+                      </button>
+                    )}
                     {isSuperAdmin && u.id !== authData?.user?.id && (
                       <button
                         data-testid={`delete-user-${u.username}`}
@@ -457,24 +474,24 @@ export default function RolesPage() {
               <button aria-label="Close" onClick={() => setShowCreateUser(false)}><X className="h-5 w-5" /></button>
             </div>
             <div className="space-y-3 text-xs">
-              <input placeholder="Username (e.g. nightmanager) *" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <input placeholder="Full Name *" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <input type="password" placeholder="Password (at least 8 letters or numbers) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" />
-              <select value={newUser.roleId} onChange={(e) => setNewUser({ ...newUser, roleId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
-                <option value="">Choose the job *</option>
+              <Field label="Username, used to sign in *"><input placeholder="e.g. nightmanager" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
+              <Field label="Full name *"><input placeholder="e.g. Ali Raza" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
+              <Field label="Password *"><input type="password" placeholder="At least 8 letters or numbers" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></Field>
+              <Field label="Job *"><select value={newUser.roleId} onChange={(e) => setNewUser({ ...newUser, roleId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+                <option value="">Choose the job</option>
                 {roles.filter(canGive).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
+              </select></Field>
               {authData?.user?.canAccessAllBranches && (
-                <select value={newUser.branchId} onChange={(e) => setNewUser({ ...newUser, branchId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+                <Field label="Branch *"><select value={newUser.branchId} onChange={(e) => setNewUser({ ...newUser, branchId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
                   <option value="">Choose the branch</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                </select></Field>
               )}
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowCreateUser(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button disabled={!newUser.username || !newUser.fullName || newUser.password.length < 8 || !newUser.roleId} onClick={() => createStaffUser.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
-                {!newUser.username ? "Type a username" : !newUser.fullName ? "Type the full name" : newUser.password.length < 8 ? "Password needs 8 letters or more" : !newUser.roleId ? "Choose the job" : "Save"}
+              <button disabled={!newUser.username || !newUser.fullName || newUser.password.length < 8 || !newUser.roleId || needsBranch} onClick={() => createStaffUser.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
+                {!newUser.username ? "Type a username" : !newUser.fullName ? "Type the full name" : newUser.password.length < 8 ? "Password needs 8 letters or more" : !newUser.roleId ? "Choose the job" : needsBranch ? "Choose the branch" : "Save"}
               </button>
             </div>
           </div>
@@ -489,7 +506,7 @@ export default function RolesPage() {
               <h3 className="font-display text-2xl">New password for {resetPwdUser.username}</h3>
               <button aria-label="Close" onClick={() => setResetPwdUser(null)}><X className="h-5 w-5" /></button>
             </div>
-            <input type="password" placeholder="New password (at least 8 letters or numbers)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs bg-background" />
+            <Field label="New password"><input type="password" placeholder="At least 8 letters or numbers" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs bg-background" /></Field>
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setResetPwdUser(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
               <button disabled={newPassword.length < 8} onClick={() => updateStaffUser.mutate({ id: resetPwdUser.id, password: newPassword })} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
@@ -499,6 +516,8 @@ export default function RolesPage() {
           </div>
         </div>
       )}
+
+      {editUser && <EditLogin user={editUser} self={editUser.id === authData?.user?.id} roles={roles} branches={branches} onClose={() => setEditUser(null)} />}
 
       {/* Delete login Modal */}
       {deleteUser && (
@@ -581,5 +600,61 @@ export default function RolesPage() {
         </div>
       )}
     </AdminLayout>
+  );
+}
+
+function EditLogin({ user, self, roles, branches, onClose }: { user: StaffUserRecord; self: boolean; roles: RoleRecord[]; branches: { id: number; name: string }[]; onClose: () => void }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [d, setD] = useState({ fullName: user.fullName, username: user.username, roleId: user.roleId, branchId: user.branchId, isActive: user.isActive, password: "" });
+  const allBranches = roles.find((r) => r.id === d.roleId)?.slug === "super-admin";
+  const save = useMutation({
+    mutationFn: () => erpApi.updateStaffUser(user.id, {
+      fullName: d.fullName,
+      username: d.username,
+      ...(d.password && { password: d.password }),
+      ...(!self && { roleId: d.roleId, branchId: allBranches ? null : d.branchId, isActive: d.isActive }),
+    }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["auth"] });
+      toast({ title: `Login ${d.username.trim().toLowerCase()} saved` });
+      onClose();
+    },
+    onError: (e: Error) => toast({ title: "Not saved", description: e.message, variant: "destructive" }),
+  });
+  const missing = d.fullName.trim().length < 2 ? "Type the full name" : d.username.trim().length < 2 ? "Type a username" : !allBranches && !d.branchId ? "Choose the branch" : d.password && d.password.length < 8 ? "Password needs 8 letters or more" : "";
+  const box = "w-full rounded-lg border bg-background px-3 py-2 text-sm font-normal disabled:opacity-60";
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4">
+      <form role="dialog" aria-modal="true" aria-label={`Edit login ${user.username}`} onSubmit={(e) => { e.preventDefault(); if (!missing) save.mutate(); }} className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border bg-card p-6 shadow-xl">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <h3 className="min-w-0 break-words font-display text-2xl">Edit login {user.username}</h3>
+          <button type="button" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button>
+        </div>
+        <div className="space-y-3">
+          <Field label="Full name"><input value={d.fullName} onChange={(e) => setD({ ...d, fullName: e.target.value })} className={box} data-testid="edit-login-name" /></Field>
+          <Field label="Username, used to sign in"><input autoComplete="off" autoCapitalize="none" value={d.username} onChange={(e) => setD({ ...d, username: e.target.value })} className={box} data-testid="edit-login-username" /></Field>
+          <Field label="Job"><select disabled={self} value={d.roleId} onChange={(e) => setD({ ...d, roleId: Number(e.target.value) })} className={box} data-testid="edit-login-job">
+            {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select></Field>
+          {allBranches ? <p className="text-sm text-muted-foreground">A Super Admin works in all branches.</p> : (
+            <Field label="Branch"><select value={d.branchId ?? ""} onChange={(e) => setD({ ...d, branchId: Number(e.target.value) || null })} className={box} data-testid="edit-login-branch">
+              <option value="">Choose the branch</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select></Field>
+          )}
+          <Field label="Can sign in?"><select disabled={self} value={d.isActive ? "yes" : "no"} onChange={(e) => setD({ ...d, isActive: e.target.value === "yes" })} className={box} data-testid="edit-login-active">
+            <option value="yes">Yes</option>
+            <option value="no">No, switched off</option>
+          </select></Field>
+          <Field label="New password (leave empty to keep the old one)"><input type="password" autoComplete="new-password" placeholder="At least 8 letters or numbers" value={d.password} onChange={(e) => setD({ ...d, password: e.target.value })} className={box} data-testid="edit-login-password" /></Field>
+          {self && <p className="text-xs text-muted-foreground">This is your own login, so you cannot change its job or switch it off.</p>}
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">Cancel</button>
+          <button disabled={!!missing || save.isPending} data-testid="edit-login-save" className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{save.isPending ? "Saving..." : missing || "Save"}</button>
+        </div>
+      </form>
+    </div>
   );
 }

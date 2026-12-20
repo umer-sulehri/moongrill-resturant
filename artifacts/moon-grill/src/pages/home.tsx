@@ -17,6 +17,7 @@ import { useStore } from "@/lib/store";
 import { img, pkr, errMsg } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { Field } from "@/components/field";
 import { DishImage } from "@/components/dish-image";
 
 function Hero() {
@@ -268,14 +269,14 @@ function Newsletter() {
       <div className="rounded-[2rem] bg-primary text-primary-foreground p-10 sm:p-14 grid md:grid-cols-2 gap-8 items-center relative overflow-hidden">
         <div className="absolute -right-20 -top-20 h-72 w-72 rounded-full bg-accent/30 blur-2xl" />
         <div className="relative"><h2 className="font-display text-4xl sm:text-5xl">First to know when the grill gets new tricks.</h2><p className="mt-3 opacity-80">Seasonal specials, Friday platters, and branch openings. No spam.</p></div>
-        <form className="relative flex gap-2" onSubmit={(e) => {
+        <form className="relative flex items-end gap-2" onSubmit={(e) => {
           e.preventDefault();
           sub.mutate({ data: { email } }, {
             onSuccess: (r) => { toast({ title: r.subscribed ? "You're on the list" : "Noted", description: r.message }); setEmail(""); },
             onError: (er) => toast({ title: "Could not subscribe", description: errMsg(er), variant: "destructive" }),
           });
         }}>
-          <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" data-testid="input-newsletter" className="h-12 rounded-full bg-card text-foreground border-0" />
+          <Field label="Your email" className="flex-1 text-sm"><Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" data-testid="input-newsletter" className="h-12 rounded-full bg-card text-foreground border-0" /></Field>
           <Button type="submit" disabled={sub.isPending} data-testid="button-subscribe" className="h-12 rounded-full bg-foreground text-background hover:bg-foreground/90 px-6">{sub.isPending ? "..." : "Subscribe"}</Button>
         </form>
       </div>

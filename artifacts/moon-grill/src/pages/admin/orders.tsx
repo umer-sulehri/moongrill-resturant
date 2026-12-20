@@ -21,10 +21,11 @@ import { useAdminScope } from "@/lib/store";
 import { erpApi } from "@/lib/erp-api";
 import { pkr, METHOD_LABEL, TYPE_LABEL, errMsg, label, uid, orderLabel, advancePaid, leftToPay, payLabel, ago, QUICK_EXTRA } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
+import { Field } from "@/components/field";
 import { cn } from "@/lib/utils";
 
 const NEXT: Record<string, OrderStatusUpdateStatus | null> = { pending: "accepted", accepted: "preparing", preparing: "ready", ready: "completed", dispatched: "completed", completed: null, cancelled: null };
-const sel = "h-9 rounded-md border bg-card px-2 text-sm";
+const sel = "block h-9 rounded-md border bg-card px-2 text-sm";
 
 type Picked = { key: string; menuItemId: number; name: string; price: number; variantId: number | null; addonOptionIds: number[]; quantity: number; note: string };
 
@@ -186,9 +187,10 @@ function AddItemsModal({
         </div>
 
         {/* Search & Menu Picker */}
-        <div className="relative mt-2">
+        <label htmlFor="order-add-search" className="mt-2 block text-xs font-medium">Find a dish to add</label>
+        <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search menu items to add..." className="pl-8 bg-background" />
+          <Input id="order-add-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type its name" className="pl-8 bg-background" />
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3 flex-1 overflow-y-auto min-h-[240px] py-1">
@@ -295,16 +297,16 @@ function AddItemsModal({
                         </button>
                       </div>
                     </div>
-                    <Input
+                    <Field label="Note for the kitchen"><Input
                       value={s.note}
                       onChange={(e) =>
                         setSelected((prev) =>
                           prev.map((x) => (x.key === s.key ? { ...x, note: e.target.value } : x)),
                         )
                       }
-                      placeholder="Kitchen note (e.g. less spicy, extra raita)"
+                      placeholder="e.g. less spicy, extra raita"
                       className="h-7 text-[11px]"
-                    />
+                    /></Field>
                   </div>
                 ))}
               </div>
@@ -463,7 +465,7 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                       <span className="absolute top-2 right-2 rounded bg-card/90 px-2 py-1 text-xs flex items-center gap-1"><ExternalLink className="h-3 w-3" />Open</span>
                     </a>
                   ) : <p className="text-xs text-muted-foreground">No receipt uploaded.</p>}
-                  <Textarea placeholder="Note about the payment (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" />
+                  <Field label="Note about the payment (optional)"><Textarea placeholder="e.g. half paid in cash" value={payNote} onChange={(e) => setPayNote(e.target.value)} rows={2} data-testid="input-pay-note" /></Field>
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setPay("verified")} disabled={pay.isPending} data-testid="button-verify-pay"><Check className="h-4 w-4 mr-1" />{["bank_transfer", "qr_payment"].includes(o.paymentMethod) ? "Payment received" : "Mark as paid"}</Button>
                     <Button size="sm" variant="outline" onClick={() => setPay("pending_verification")} disabled={pay.isPending}>Check later</Button>
@@ -473,8 +475,8 @@ function OrderDetail({ id, onClose }: { id: number; onClose: () => void }) {
                 </div>
                 <div className="rounded-xl border bg-card p-4 space-y-3 no-print">
                   <p className="font-semibold text-sm">For staff only</p>
-                  <Input placeholder="Who is handling it" value={staff} onChange={(e) => setStaff(e.target.value)} data-testid="input-staff" />
-                  <Textarea placeholder="Note for staff" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} data-testid="input-internal-notes" />
+                  <Field label="Who is handling it?"><Input placeholder="e.g. Ali" value={staff} onChange={(e) => setStaff(e.target.value)} data-testid="input-staff" /></Field>
+                  <Field label="Note for staff"><Textarea placeholder="Guests do not see this" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} data-testid="input-internal-notes" /></Field>
                   <Button size="sm" variant="outline" onClick={() => setStatus()} disabled={upd.isPending} data-testid="button-save-internal">Save notes</Button>
                 </div>
               </div>
@@ -512,11 +514,11 @@ export default function AdminOrders() {
 
   return (
     <AdminLayout title="Orders" actions={<span className="text-xs text-muted-foreground flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />Live</span>}>
-      <div className="flex flex-wrap gap-2 mb-4">
-        <div className="relative"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Order #, name, phone" className="pl-8 h-9 w-56 bg-card" data-testid="input-order-search" /></div>
-        <select className={sel} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="filter-status"><option value="">All statuses</option>{["pending", "accepted", "preparing", "ready", "dispatched", "completed", "cancelled"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
-        <select className={sel} value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)} data-testid="filter-payment"><option value="">All payments</option>{["unpaid", "receipt_submitted", "pending_verification", "verified", "rejected", "refunded"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
-        <select className={sel} value={orderType} onChange={(e) => setOrderType(e.target.value)} data-testid="filter-type"><option value="">All types</option>{["delivery", "pickup", "dine_in"].map((s) => <option key={s} value={s}>{TYPE_LABEL[s]}</option>)}</select>
+      <div className="flex flex-wrap items-end gap-2 mb-4">
+        <Field label="Find an order"><span className="relative block"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Order number, name, phone" className="pl-8 h-9 w-60 bg-card" data-testid="input-order-search" /></span></Field>
+        <Field label="Status"><select className={sel} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="filter-status"><option value="">All statuses</option>{["pending", "accepted", "preparing", "ready", "dispatched", "completed", "cancelled"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></Field>
+        <Field label="Payment"><select className={sel} value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)} data-testid="filter-payment"><option value="">All payments</option>{["unpaid", "receipt_submitted", "pending_verification", "verified", "rejected", "refunded"].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></Field>
+        <Field label="Type"><select className={sel} value={orderType} onChange={(e) => setOrderType(e.target.value)} data-testid="filter-type"><option value="">All types</option>{["delivery", "pickup", "dine_in"].map((s) => <option key={s} value={s}>{TYPE_LABEL[s]}</option>)}</select></Field>
         {can("orders.delete") && <Button size="sm" variant="outline" className="h-9 sm:ml-auto" onClick={() => setShowDeleted(true)} data-testid="button-deleted-orders"><Trash2 className="h-4 w-4 mr-1" />Deleted orders</Button>}
       </div>
       <div className="rounded-xl border bg-card overflow-x-auto">

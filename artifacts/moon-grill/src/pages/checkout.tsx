@@ -252,8 +252,9 @@ export default function Checkout() {
             ))}
           </div>
           <div className="p-4 border-t">
+            <Label htmlFor="input-coupon" className="mb-1.5 block">Coupon code (optional)</Label>
             <div className="flex gap-2">
-              <div className="relative flex-1"><Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} aria-label="Coupon code" placeholder="Coupon code" className="pl-9" data-testid="input-coupon" /></div>
+              <div className="relative flex-1"><Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" /><Input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} id="input-coupon" placeholder="Type your code" className="pl-9" data-testid="input-coupon" /></div>
               <Button variant="outline" onClick={applyCoupon} disabled={validate.isPending} data-testid="button-apply-coupon">{validate.isPending ? "..." : "Apply"}</Button>
             </div>
             {discount && <p className="text-xs text-emerald-700 mt-2">{discount.code}: {discount.msg} <button className="underline ml-1" onClick={() => setDiscount(null)}>remove</button></p>}

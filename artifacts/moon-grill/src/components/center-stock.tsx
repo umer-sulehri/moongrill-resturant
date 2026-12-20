@@ -4,6 +4,7 @@ import { Panel } from "@/components/admin-layout";
 import { useToast } from "@/hooks/use-toast";
 import { erpApi, type InventoryResponse, type LedgerRow } from "@/lib/erp-api";
 import { rs, todayLocal } from "@/lib/format";
+import { Field } from "@/components/field";
 import { cn } from "@/lib/utils";
 
 const num = (n: number) => (Math.round(n * 1000) / 1000).toLocaleString("en-US", { maximumFractionDigits: 3 });
@@ -126,8 +127,8 @@ export function LedgerTable({ data, branchId, wasteOnly }: { data: InventoryResp
   return (
     <Panel title={wasteOnly ? "Wastage and damage" : "Stock ledger"} action={
       <div className="flex flex-wrap justify-end gap-2">
-        <select aria-label="Place" data-testid="ledger-place" value={place} onChange={(e) => setPlace(e.target.value)} className={select}><option value="">Store and all centers</option>{data.stores.map((s) => <option key={s.id} value={s.storeType === "main" ? "main" : s.id}>{s.name}</option>)}</select>
-        <select aria-label="Raw material" data-testid="ledger-item" value={item} onChange={(e) => setItem(e.target.value)} className={select}><option value="">All raw materials</option>{data.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>
+        <Field label="Place"><select aria-label="Place" data-testid="ledger-place" value={place} onChange={(e) => setPlace(e.target.value)} className={select}><option value="">Store and all centers</option>{data.stores.map((s) => <option key={s.id} value={s.storeType === "main" ? "main" : s.id}>{s.name}</option>)}</select></Field>
+        <Field label="Raw material"><select aria-label="Raw material" data-testid="ledger-item" value={item} onChange={(e) => setItem(e.target.value)} className={select}><option value="">All raw materials</option>{data.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></Field>
       </div>
     }>
       <div className="overflow-x-auto">

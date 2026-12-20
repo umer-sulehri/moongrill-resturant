@@ -550,6 +550,33 @@ test("only the Super Admin deletes logins, and a job in use stays", async () => 
   assert.equal((await api("DELETE", `/roles/${job.id}`, undefined, "super")).status, 200);
 });
 
+test("the Super Admin edits every part of a login", async () => {
+  const username = `edit_${run}`, renamed = `edited_${run}`;
+  const { id } = (await api("POST", "/auth/users", { username, fullName: "Before", password: PASSWORD, roleId: await roleId("cashier"), branchId: branches[0].id }, "super")).body;
+  const edit = (body, who = "super", target = id) => api("PATCH", `/auth/users/${target}`, body, who);
+  cookies.edited = (await login(username)).cookie;
+  const change = { username: ` ${renamed.toUpperCase()} `, fullName: "After", roleId: await roleId("chef"), branchId: branches[1].id };
+  for (const body of [{ username: renamed }, { fullName: "After" }, { branchId: branches[1].id }]) assert.equal((await edit(body, "owner1")).status, 403, JSON.stringify(body));
+  assert.equal((await edit(change, "cashier1")).status, 403);
+  assert.equal((await edit(change)).status, 200);
+  const row = (await api("GET", "/auth/users", undefined, "super")).body.find((u) => u.id === id);
+  assert.deepEqual([row.username, row.fullName, row.roleSlug, row.branchId], [renamed, "After", "chef", branches[1].id]);
+  const me = (await api("GET", "/auth/me", undefined, "edited")).body.user;
+  assert.deepEqual([me.roleSlug, me.branchId], ["chef", branches[1].id], "works at once, still signed in");
+  assert.ok(!(await login(username)).cookie, "the old username stops working");
+  assert.ok((await login(renamed)).cookie);
+  assert.equal((await edit({ branchId: null })).status, 400, "a branch is needed");
+  assert.equal((await edit({ branchId: 999999 })).status, 400);
+  assert.equal((await edit({ username: "x" })).status, 400);
+  assert.equal((await edit({})).status, 400);
+  const own = (await api("GET", "/auth/me", undefined, "super")).body.user;
+  assert.equal((await edit({ username: own.username })).status, 409);
+  assert.equal((await edit({ isActive: false }, "super", own.id)).status, 400, "not yourself");
+  assert.equal((await edit({ fullName: own.fullName, username: own.username, branchId: null }, "super", own.id)).status, 200);
+  assert.equal((await edit({ isActive: false })).status, 200);
+  assert.equal((await api("GET", "/auth/me", undefined, "edited")).body.authenticated, false, "switched off means signed out");
+});
+
 test("the Super Admin can sign in as any job, with only that job's rights, and go back", async () => {
   const asCashier = { roleId: await roleId("cashier"), branchId: branches[0].id };
   for (const who of ["owner1", "cashier1", undefined]) assert.equal((await api("POST", "/auth/act-as", asCashier, who)).status, 403);

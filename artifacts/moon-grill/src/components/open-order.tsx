@@ -10,6 +10,7 @@ import { erpApi } from "@/lib/erp-api";
 import { opsApi } from "@/lib/ops-api";
 import { useStaff } from "@/lib/staff";
 import { cn } from "@/lib/utils";
+import { Field } from "@/components/field";
 import { PAY, advancePaid, ago, errMsg, leftToPay, orderLabel, payLabel, pkr, isReady, isServed, stageOf } from "@/lib/format";
 
 const CHARGES = ["Packing", "Service", "Decoration"];
@@ -65,8 +66,8 @@ export function OrderSoFar({ order: o, warn }: { order: Order; warn: Warn }) {
         {guest ? (
           <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run.mutate(() => erpApi.setOrderGuest(o.id, guest), { onSuccess: () => setGuest(null) }); }}>
             <div className="grid grid-cols-2 gap-2">
-              <Input autoFocus aria-label="Guest name" placeholder="Name" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} className="h-10" data-testid="pos-edit-name" />
-              <Input aria-label="Phone" type="tel" placeholder="Phone" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value })} className="h-10" data-testid="pos-edit-phone" />
+              <Field label="Guest name"><Input autoFocus aria-label="Guest name" placeholder="Name" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} className="h-10" data-testid="pos-edit-name" /></Field>
+              <Field label="Phone"><Input aria-label="Phone" type="tel" placeholder="Phone" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value })} className="h-10" data-testid="pos-edit-phone" /></Field>
             </div>
             <div className="flex gap-2"><Button size="sm" disabled={run.isPending}>Save</Button><Button size="sm" type="button" variant="ghost" onClick={() => setGuest(null)}>Cancel</Button></div>
           </form>
@@ -174,9 +175,9 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
       {form === "charge" && (
         <form className="space-y-2 rounded-lg border p-2" onSubmit={(e) => { e.preventDefault(); run.mutate(() => erpApi.addOrderCharge(o.id, { name: what, amount: Number(amount) }), { onSuccess: () => { setWhat(""); setAmount(""); setForm(null); } }); }}>
           <div className="flex flex-wrap gap-1.5">{CHARGES.map((c) => <button key={c} type="button" onClick={() => setWhat(c)} className="rounded-full border px-3 py-1.5 text-xs hover:border-primary">{c}</button>)}</div>
-          <div className="grid grid-cols-[1fr_88px_auto] gap-2">
-            <Input aria-label="What is it for?" placeholder="What is it for?" value={what} onChange={(e) => setWhat(e.target.value)} className="h-10" data-testid="pos-charge-name" />
-            <Input aria-label="Amount in rupees" type="number" inputMode="numeric" min={1} placeholder="Rs." value={amount} onChange={(e) => setAmount(e.target.value)} className="h-10" data-testid="pos-charge-amount" />
+          <div className="grid grid-cols-[1fr_88px_auto] items-end gap-2">
+            <Field label="What is it for?"><Input aria-label="What is it for?" placeholder="e.g. Packing" value={what} onChange={(e) => setWhat(e.target.value)} className="h-10" data-testid="pos-charge-name" /></Field>
+            <Field label="Amount (Rs.)"><Input aria-label="Amount in rupees" type="number" inputMode="numeric" min={1} placeholder="Rs." value={amount} onChange={(e) => setAmount(e.target.value)} className="h-10" data-testid="pos-charge-amount" /></Field>
             <Button className="h-10" disabled={busy || !what.trim() || !(Number(amount) > 0)} data-testid="pos-charge-save">Add</Button>
           </div>
         </form>
@@ -184,8 +185,8 @@ export function OrderActions({ order: o, branch, warn, adding, onFinished }: {
 
       {form === "advance" && (
         <div className="space-y-2 rounded-lg border p-2">
-          <div className="grid grid-cols-[1fr_auto] gap-2">
-            <Input autoFocus aria-label="Advance in rupees" type="number" inputMode="numeric" min={1} max={left} placeholder="Advance, Rs." value={advance} onChange={(e) => setAdvance(e.target.value)} className="h-10" data-testid="pos-advance-amount" />
+          <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+            <Field label="Advance (Rs.)"><Input autoFocus aria-label="Advance in rupees" type="number" inputMode="numeric" min={1} max={left} placeholder="e.g. 500" value={advance} onChange={(e) => setAdvance(e.target.value)} className="h-10" data-testid="pos-advance-amount" /></Field>
             <Button type="button" variant="outline" className="h-10 px-2" onClick={() => setAdvance(String(left))} data-testid="pos-advance-all">All {pkr(left)}</Button>
           </div>
           <p className={cn("text-sm", Number(advance) > left && "text-destructive")}>{Number(advance) > left ? `Only ${pkr(left)} is left to pay.` : advanceOk ? "Received by:" : "Write the amount, then tap how it was paid."}</p>

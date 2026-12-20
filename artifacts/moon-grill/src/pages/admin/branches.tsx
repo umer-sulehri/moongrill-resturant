@@ -12,6 +12,7 @@ import { AdminLayout } from "@/components/admin-layout";
 import { img, pkr, slugify, errMsg, fullAddress } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { useStaff } from "@/lib/staff";
+import { Field } from "@/components/field";
 import { useFileUpload } from "@/lib/upload";
 
 type Draft = BranchInput & { id?: number };
@@ -75,14 +76,14 @@ export default function Branches() {
             <div>
               <div className="flex justify-between items-center"><Label>Delivery areas</Label><Button size="sm" variant="outline" onClick={() => setD({ ...d, deliveryZones: [...(d.deliveryZones ?? []), { name: "", fee: 150, minOrder: 1000, estimatedMinutes: 40 }] })}><Plus className="h-3.5 w-3.5 mr-1" />Zone</Button></div>
               <div className="mt-2 space-y-2">{(d.deliveryZones ?? []).map((z, i) => (
-                <div key={i} className="grid grid-cols-[1fr_90px_100px_80px_auto] gap-2 items-center">
-                  <Input placeholder="Zone" value={z.name} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
-                  <Input type="number" title="Fee" value={z.fee} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, fee: Number(e.target.value) } : x) })} />
-                  <Input type="number" title="Min order" value={z.minOrder} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, minOrder: Number(e.target.value) } : x) })} />
-                  <Input type="number" title="Minutes" value={z.estimatedMinutes} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, estimatedMinutes: Number(e.target.value) } : x) })} />
+                <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 sm:grid-cols-[1fr_90px_100px_80px_auto]">
+                  <Field label="Area" className="col-span-4 sm:col-span-1"><Input placeholder="e.g. City center" value={z.name} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} /></Field>
+                  <Field label="Fee (Rs.)"><Input type="number" title="Fee" value={z.fee} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, fee: Number(e.target.value) } : x) })} /></Field>
+                  <Field label="Smallest order"><Input type="number" title="Min order" value={z.minOrder} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, minOrder: Number(e.target.value) } : x) })} /></Field>
+                  <Field label="Minutes"><Input type="number" title="Minutes" value={z.estimatedMinutes} onChange={(e) => setD({ ...d, deliveryZones: d.deliveryZones!.map((x, j) => j === i ? { ...x, estimatedMinutes: Number(e.target.value) } : x) })} /></Field>
                   <Button size="icon" aria-label="Remove" variant="ghost" onClick={() => setD({ ...d, deliveryZones: d.deliveryZones!.filter((_, j) => j !== i) })}><X className="h-4 w-4" /></Button>
                 </div>
-              ))}<p className="text-[11px] text-muted-foreground">Name, fee, smallest order, minutes</p></div>
+              ))}</div>
             </div>
             <div className="rounded-lg border p-4 space-y-3">
               <Label>How guests can pay</Label>

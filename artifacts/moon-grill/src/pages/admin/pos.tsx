@@ -458,10 +458,13 @@ function TakeOrder({ branchId }: { branchId: number }) {
       <section id="pos-menu" className="order-3 flex min-h-0 scroll-mt-20 flex-col overflow-hidden rounded-xl border bg-card md:order-none md:col-start-2 md:row-start-1">
         <div className="flex items-center justify-between gap-3 bg-primary px-3 py-1.5 text-primary-foreground">
           <h2 className="truncate text-base font-bold">{search ? "Search" : sections.find((c) => c.id === current)?.name}</h2>
-          <div className="relative w-52 shrink-0 text-foreground sm:w-64">
+          <div className="flex shrink-0 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+          <label htmlFor="pos-search" className="text-xs font-medium sm:text-sm">Find a dish</label>
+          <div className="relative w-52 text-foreground sm:w-64">
             <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a dish" className="h-10 bg-card pl-8 pr-10" data-testid="input-pos-search" />
+            <Input id="pos-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type its name" className="h-10 bg-card pl-8 pr-10" data-testid="input-pos-search" />
             {q && <button type="button" aria-label="Clear search" onClick={() => setQ("")} className="absolute right-0 top-0 grid h-10 w-10 place-items-center text-muted-foreground"><X className="h-4 w-4" /></button>}
+          </div>
           </div>
         </div>
         {subs.length > 1 && (
@@ -580,7 +583,7 @@ function TakeOrder({ branchId }: { branchId: number }) {
               </div>
               {noteFor === l.key && (
                 <div className="space-y-2">
-                  <Input autoFocus value={l.specialInstructions} onChange={(e) => change(l.key, { specialInstructions: e.target.value })} onKeyDown={(e) => e.key === "Enter" && setNoteFor(null)} placeholder="Note for the kitchen" data-testid="pos-note" />
+                  <Field label="Note for the kitchen"><Input autoFocus value={l.specialInstructions} onChange={(e) => change(l.key, { specialInstructions: e.target.value })} onKeyDown={(e) => e.key === "Enter" && setNoteFor(null)} placeholder="e.g. less spicy" data-testid="pos-note" /></Field>
                   <div className="flex flex-wrap gap-1.5">
                     {NOTES.map((n) => <button key={n} type="button" onClick={() => { change(l.key, { specialInstructions: [l.specialInstructions.trim(), n].filter(Boolean).join(", ") }); setNoteFor(null); }} className="rounded-full border px-3 py-1.5 text-xs hover:border-primary">{n}</button>)}
                   </div>
@@ -592,8 +595,8 @@ function TakeOrder({ branchId }: { branchId: number }) {
             <div className="space-y-2 px-4 py-3">
           {!addTo && type === "dine_in" && (
             <div className="grid grid-cols-2 gap-2">
-              <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Guest name (optional)" placeholder="Name (optional)" className="h-10" data-testid="pos-name" />
-              <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Phone (optional)" placeholder="Phone (optional)" className="h-10" data-testid="pos-phone" />
+              <Field label="Guest name (optional)"><Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Guest name (optional)" placeholder="e.g. Ahmed" className="h-10" data-testid="pos-name" /></Field>
+              <Field label="Phone (optional)"><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-label="Phone (optional)" placeholder="0300 1234567" className="h-10" data-testid="pos-phone" /></Field>
             </div>
           )}
           {lines.length > 0 && addTo?.orderType === "dine_in" && (
@@ -623,11 +626,11 @@ function TakeOrder({ branchId }: { branchId: number }) {
               {inAdvance && (
                 <div className="space-y-1.5" data-testid="pos-advance-form">
                   <div className="grid grid-cols-2 gap-2">
-                    <Input type="number" inputMode="numeric" min={1} aria-label="Advance in rupees" placeholder="Advance, Rs." value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} className="h-10" data-testid="pos-new-advance" />
-                    <select aria-label="How was the advance paid?" value={advance.method} onChange={(e) => setAdvance({ ...advance, method: e.target.value })} data-testid="pos-new-advance-method" className="h-10 w-full rounded-lg border bg-background px-2 text-sm">
-                      <option value="">Paid by</option>
+                    <Field label="Advance (Rs.)"><Input type="number" inputMode="numeric" min={1} aria-label="Advance in rupees" placeholder="e.g. 500" value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} className="h-10" data-testid="pos-new-advance" /></Field>
+                    <Field label="Paid by"><select aria-label="How was the advance paid?" value={advance.method} onChange={(e) => setAdvance({ ...advance, method: e.target.value })} data-testid="pos-new-advance-method" className="h-10 w-full rounded-lg border bg-background px-2 text-sm">
+                      <option value="">Choose</option>
                       {PAY.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
-                    </select>
+                    </select></Field>
                   </div>
                   {advanceAmount > 0 && advanceAmount <= total && <p className="text-sm">{advanceAmount === total ? "Everything is paid. The rider collects nothing." : <>The rider collects <b className="tabular-nums">{pkr(total - advanceAmount)}</b>.</>}</p>}
                 </div>

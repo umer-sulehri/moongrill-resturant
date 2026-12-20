@@ -14,6 +14,7 @@ import { useAdminScope } from "@/lib/store";
 import { opsApi, type DeliveryRider } from "@/lib/ops-api";
 import { METHOD_LABEL, niceTime, pkr, errMsg, label, orderLabel, advancePaid } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
+import { Field } from "@/components/field";
 import { cn } from "@/lib/utils";
 
 const ORDER_FILTERS = [
@@ -202,8 +203,8 @@ export default function DeliveryPage() {
                       <p className="font-medium">{o.customerName} · {o.customerPhone}</p>
                       <p className="text-muted-foreground">{o.deliveryZone ? `[${o.deliveryZone}] ` : ""}{o.deliveryAddress}</p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
+                    <div className="flex flex-wrap items-end gap-2">
+                      <Field label="Rider"><select
                         value={o.deliveryRiderId || ""}
                         onChange={(e) => {
                           const rid = Number(e.target.value);
@@ -214,7 +215,7 @@ export default function DeliveryPage() {
                       >
                         <option value="">Choose a rider...</option>
                         {riders.map((r) => <option key={r.id} value={r.id}>{r.name} ({({ available: "free", on_delivery: "on the way", off_duty: "not working" } as Record<string, string>)[r.status] ?? r.status})</option>)}
-                      </select>
+                      </select></Field>
                       {st === "new" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "confirmed" } })}>Accept</Button>}
                       {st === "confirmed" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "preparing" } })}>Cooking</Button>}
                       {st === "preparing" && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => updOrder.mutate({ id: o.id, body: { deliveryStatus: "ready_for_dispatch" } })}>Ready</Button>}
@@ -259,8 +260,8 @@ export default function DeliveryPage() {
                         {r.vehicleType} {r.vehicleNumber || ""} · Shift: {r.shiftStart} – {r.shiftEnd} · Delivered: <strong>{deliveredCount}</strong> · Earnings: <strong>{pkr(deliveredCount * r.earningsPerDelivery)}</strong>
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <select
+                    <div className="flex items-end gap-2">
+                      <Field label="Now"><select
                         value={r.status}
                         onChange={(e) => saveRider.mutate({ id: r.id, status: e.target.value })}
                         className="h-8 rounded-md border bg-background px-2 text-xs font-medium"
@@ -268,7 +269,7 @@ export default function DeliveryPage() {
                         <option value="available">Free</option>
                         <option value="on_delivery">On the way</option>
                         <option value="off_duty">Not working</option>
-                      </select>
+                      </select></Field>
                       <Button size="icon" variant="ghost" className="text-destructive" onClick={async () => { await opsApi.deleteRider(r.id); inv(); }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
