@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { eq, desc, asc } from "drizzle-orm";
+import { and, eq, desc, asc } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   db,
@@ -9,6 +9,7 @@ import {
   payrollRecordsTable,
   rolesTable,
   financeTransactionsTable,
+  salaryAdvancesTable,
 } from "@workspace/db";
 import { ensureErpSeeded } from "../lib/seedErp";
 
@@ -59,17 +60,28 @@ const PayrollSchema = z.object({
   paymentMethod: z.enum(["cash", "bank", "mobile_wallet"]).default("bank"),
 });
 
+const AdvanceSchema = z.object({
+  employeeId: z.number().int(),
+  amount: z.number().positive("Type how much money was given."),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the day."),
+  paymentMethod: z.enum(["cash", "bank", "mobile_wallet"]).default("cash"),
+  note: z.string().trim().max(200).nullable().optional(),
+});
+const advanceReference = (id: number) => `ADV-${id}`;
+const rupees = (n: number) => `Rs. ${Math.round(n).toLocaleString("en-US")}`;
+
 router.get("/hr", async (req: Request, res: Response) => {
   try {
     await ensureErpSeeded();
     const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
 
-    const [employees, roles, attendance, leaves, payroll] = await Promise.all([
+    const [employees, roles, attendance, leaves, payroll, advances] = await Promise.all([
       db.select().from(employeesTable).orderBy(asc(employeesTable.name)),
       db.select().from(rolesTable),
       db.select().from(attendanceTable).orderBy(desc(attendanceTable.date), desc(attendanceTable.id)).limit(100),
       db.select().from(leaveRequestsTable).orderBy(desc(leaveRequestsTable.createdAt)).limit(100),
       db.select().from(payrollRecordsTable).orderBy(desc(payrollRecordsTable.month), desc(payrollRecordsTable.id)),
+      db.select().from(salaryAdvancesTable).orderBy(desc(salaryAdvancesTable.date), desc(salaryAdvancesTable.id)),
     ]);
 
     const roleMap = new Map(roles.map((r) => [r.id, r.name]));
@@ -96,6 +108,9 @@ router.get("/hr", async (req: Request, res: Response) => {
         paidAt: p.paidAt ? p.paidAt.toISOString() : null,
         createdAt: p.createdAt.toISOString(),
       })),
+      advances: advances
+        .filter((a) => empIds.has(a.employeeId))
+        .map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })),
       summary: {
         totalEmployees: filteredEmps.length,
         activeEmployees: filteredEmps.filter((e) => e.status === "active").length,
@@ -274,6 +289,80 @@ router.patch("/hr/leaves/:id", async (req: Request, res: Response) => {
   }
 });
 
+/** Gives an employee money before payday. It is money out today, and the next salary slip takes it off. */
+router.post("/hr/advances", async (req: Request, res: Response) => {
+  try {
+    const parsed = AdvanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid advance" });
+      return;
+    }
+    const d = parsed.data;
+    const [emp] = await db.select().from(employeesTable).where(eq(employeesTable.id, d.employeeId));
+    if (!emp) {
+      res.status(404).json({ error: "Employee not found" });
+      return;
+    }
+    const created = await db.transaction(async (tx) => {
+      const [advance] = await tx
+        .insert(salaryAdvancesTable)
+        .values({
+          employeeId: emp.id,
+          employeeName: emp.name,
+          branchId: emp.branchId,
+          amount: d.amount,
+          date: d.date,
+          paymentMethod: d.paymentMethod,
+          note: d.note || null,
+          givenBy: req.staff!.fullName,
+        })
+        .returning();
+      await tx.insert(financeTransactionsTable).values({
+        branchId: emp.branchId,
+        type: "expense",
+        category: "Salaries",
+        account: d.paymentMethod,
+        amount: d.amount,
+        description: `Salary advance — ${emp.name}`,
+        reference: advanceReference(advance.id),
+        transactionDate: d.date,
+      });
+      return advance;
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    req.log.error({ err }, "Failed to save advance");
+    res.status(500).json({ error: "The advance was not saved. Please try again." });
+  }
+});
+
+/** For an advance typed by mistake. Once a salary slip has used it, it stays. */
+router.delete("/hr/advances/:id", async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const gone = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .delete(salaryAdvancesTable)
+        .where(and(eq(salaryAdvancesTable.id, id), eq(salaryAdvancesTable.takenOff, 0)))
+        .returning();
+      if (row)
+        await tx
+          .delete(financeTransactionsTable)
+          .where(eq(financeTransactionsTable.reference, advanceReference(id)));
+      return row;
+    });
+    if (!gone) {
+      res.status(409).json({ error: "This advance was already deleted, or a salary slip has taken it off." });
+      return;
+    }
+    req.log.info({ advance: gone, by: req.staff?.username }, "Salary advance deleted");
+    res.json({ deleted: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to delete advance");
+    res.status(500).json({ error: "The advance was not deleted. Please try again." });
+  }
+});
+
 router.post("/hr/payroll", async (req: Request, res: Response) => {
   try {
     await ensureErpSeeded();
@@ -294,30 +383,66 @@ router.post("/hr/payroll", async (req: Request, res: Response) => {
 
     const overtimePay = Math.round(d.overtimeHours * d.overtimeRate);
     const gross = emp.baseSalary + d.allowances + overtimePay + d.bonuses;
-    const totalDeductions = d.advances + d.deductions + d.unpaidLeaveDeduction;
-    const netPayable = Math.max(0, Math.round(gross - totalDeductions));
+    const beforeAdvance = Math.max(0, gross - d.deductions - d.unpaidLeaveDeduction);
+    if (d.advances > beforeAdvance) {
+      res.status(400).json({ error: `The salary is only ${rupees(beforeAdvance)}. Take off that much now and the rest next month.` });
+      return;
+    }
+    const netPayable = Math.round(beforeAdvance - d.advances);
 
-    const [created] = await db
-      .insert(payrollRecordsTable)
-      .values({
-        employeeId: emp.id,
-        employeeName: emp.name,
-        department: emp.department,
-        branchId: emp.branchId,
-        month: d.month,
-        baseSalary: emp.baseSalary,
-        allowances: d.allowances,
-        overtimeHours: d.overtimeHours,
-        overtimePay,
-        bonuses: d.bonuses,
-        advances: d.advances,
-        deductions: d.deductions,
-        unpaidLeaveDeduction: d.unpaidLeaveDeduction,
-        netPayable,
-        status: "approved",
-        paymentMethod: d.paymentMethod,
-      })
-      .returning();
+    const created = await db.transaction(async (tx) => {
+      // Locked, so two slips cannot take off the same advance.
+      const open = (
+        await tx
+          .select()
+          .from(salaryAdvancesTable)
+          .where(eq(salaryAdvancesTable.employeeId, emp.id))
+          .orderBy(asc(salaryAdvancesTable.date), asc(salaryAdvancesTable.id))
+          .for("update")
+      ).filter((a) => a.takenOff < a.amount);
+      const owed = open.reduce((s, a) => s + a.amount - a.takenOff, 0);
+      if (d.advances > owed) return { owed };
+      let left = d.advances;
+      for (const a of open) {
+        if (left <= 0) break;
+        const part = Math.min(left, a.amount - a.takenOff);
+        await tx
+          .update(salaryAdvancesTable)
+          .set({ takenOff: a.takenOff + part })
+          .where(eq(salaryAdvancesTable.id, a.id));
+        left -= part;
+      }
+      const [slip] = await tx
+        .insert(payrollRecordsTable)
+        .values({
+          employeeId: emp.id,
+          employeeName: emp.name,
+          department: emp.department,
+          branchId: emp.branchId,
+          month: d.month,
+          baseSalary: emp.baseSalary,
+          allowances: d.allowances,
+          overtimeHours: d.overtimeHours,
+          overtimePay,
+          bonuses: d.bonuses,
+          advances: d.advances,
+          deductions: d.deductions,
+          unpaidLeaveDeduction: d.unpaidLeaveDeduction,
+          netPayable,
+          status: "approved",
+          paymentMethod: d.paymentMethod,
+        })
+        .returning();
+      return slip;
+    });
+    if ("owed" in created) {
+      res.status(400).json({
+        error: created.owed
+          ? `${emp.name} has only ${rupees(created.owed)} of advance left.`
+          : `${emp.name} has no advance to take off. Add the advance first.`,
+      });
+      return;
+    }
 
     res.status(201).json(created);
   } catch (err) {
@@ -349,7 +474,7 @@ router.patch("/hr/payroll/:id/pay", async (req: Request, res: Response) => {
       .returning();
 
     // Auto-record salary expense in Finance & Accounting
-    await db.insert(financeTransactionsTable).values({
+    if (record.netPayable > 0) await db.insert(financeTransactionsTable).values({
       branchId: record.branchId,
       type: "expense",
       category: "Salaries",

@@ -334,6 +334,17 @@ export interface HrResponse {
     paymentMethod: string | null;
     paidAt: string | null;
   }>;
+  advances: Array<{
+    id: number;
+    employeeId: number;
+    employeeName: string;
+    amount: number;
+    takenOff: number;
+    date: string;
+    paymentMethod: string;
+    note: string | null;
+    givenBy: string;
+  }>;
   summary: {
     totalEmployees: number;
     activeEmployees: number;
@@ -494,6 +505,9 @@ export const erpApi = {
     req("/hr/leaves", { method: "POST", body: JSON.stringify(body) }),
   updateLeaveStatus: (id: number, status: "approved" | "rejected") =>
     req(`/hr/leaves/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  giveAdvance: (body: { employeeId: number; amount: number; date: string; paymentMethod: string; note: string | null }) =>
+    req("/hr/advances", { method: "POST", body: JSON.stringify(body) }),
+  deleteAdvance: (id: number) => req<{ deleted: boolean }>(`/hr/advances/${id}`, { method: "DELETE" }),
   generatePayroll: (body: Record<string, unknown>) =>
     req("/hr/payroll", { method: "POST", body: JSON.stringify(body) }),
   payPayroll: (id: number) => req(`/hr/payroll/${id}/pay`, { method: "PATCH" }),

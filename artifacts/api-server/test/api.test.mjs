@@ -577,6 +577,53 @@ test("the Super Admin edits every part of a login", async () => {
   assert.equal((await api("GET", "/auth/me", undefined, "edited")).body.authenticated, false, "switched off means signed out");
 });
 
+test("an advance is money out today and comes off the next salary slips, once", async () => {
+  const name = `Adv ${run}`, month = "2026-12", date = "2026-12-05";
+  const emp = (await api("POST", "/hr/employees", { name, phone: "03001234567", department: "Kitchen", designation: "Cook", joiningDate: date, baseSalary: 10000 }, "owner1")).body;
+  const give = (amount, who = "owner1", extra = {}) => api("POST", "/hr/advances", { employeeId: emp.id, amount, date, paymentMethod: "cash", note: "Medicine", ...extra }, who);
+  const slip = (body) => api("POST", "/hr/payroll", { employeeId: emp.id, month, ...body }, "owner1");
+  const list = async () => (await api("GET", "/hr", undefined, "owner1")).body.advances.filter((a) => a.employeeId === emp.id);
+  const money = () => q("select amount, account, category, branch_id from finance_transactions where description like $1 order by id", [`%${name}%`]);
+  assert.equal((await give(100)).status, 201);
+  assert.equal((await api("POST", "/hr/advances", { employeeId: emp.id, amount: 5, date })).status, 401);
+  for (const who of ["cashier1", "chef1", "stock1"]) assert.equal((await give(5, who)).status, 403, who);
+  for (const bad of [0, -5]) assert.equal((await give(bad)).status, 400);
+  assert.equal((await give(5, "owner1", { date: "soon" })).status, 400);
+  const second = await give(12000);
+  assert.deepEqual([second.status, (await money()).map((m) => m.amount)], [201, [100, 12000]]);
+  assert.deepEqual((await money())[0], { amount: 100, account: "cash", category: "Salaries", branch_id: branches[0].id });
+
+  // A mistake can be deleted, with its money record
+  const oops = (await give(777)).body;
+  assert.equal((await api("DELETE", `/hr/advances/${oops.id}`, undefined, "cashier1")).status, 403);
+  assert.equal((await api("DELETE", `/hr/advances/${oops.id}`, undefined, "owner1")).status, 200);
+  assert.equal((await api("DELETE", `/hr/advances/${oops.id}`, undefined, "owner1")).status, 409);
+  assert.equal((await money()).length, 2);
+
+  // Never more than the salary or the advance, and the rest waits
+  assert.equal((await slip({ advances: 12100 })).status, 400);
+  assert.equal((await slip({ advances: 9500, deductions: 1000 })).status, 400);
+  const first = await slip({ advances: 10000 });
+  assert.deepEqual([first.status, first.body.netPayable], [201, 0]);
+  assert.deepEqual((await list()).map((a) => a.takenOff).sort((a, b) => a - b), [100, 9900]);
+  assert.equal((await api("PATCH", `/hr/payroll/${first.body.id}/pay`, {}, "owner1")).status, 200);
+  assert.equal((await money()).length, 2, "nothing left to pay, so no money record");
+  assert.equal((await api("DELETE", `/hr/advances/${second.body.id}`, undefined, "owner1")).status, 409, "already used");
+  const both = await Promise.all([slip({ advances: 2100 }), slip({ advances: 2100 })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 400], "the same advance is not taken off twice");
+  assert.match((await slip({ advances: 1 })).body.error, /no advance/);
+  const paid = both.find((r) => r.status === 201).body;
+  assert.equal(paid.netPayable, 7900);
+  await api("PATCH", `/hr/payroll/${paid.id}/pay`, {}, "owner1");
+  assert.equal((await money()).reduce((s, m) => s + m.amount, 0), 20000, "two salaries, however they were paid");
+
+  // Another branch
+  const [far] = await q("insert into employees (employee_code, branch_id, name, phone, department, designation, joining_date) values ($1, $2, 'Far', '0300', 'Kitchen', 'Cook', $3) returning id", [`FAR-${run}`, branches[1].id, date]);
+  assert.equal((await api("POST", "/hr/advances", { employeeId: far.id, amount: 5, date }, "owner1")).status, 403);
+  const farAdvance = (await api("POST", "/hr/advances", { employeeId: far.id, amount: 5, date }, "super")).body;
+  assert.equal((await api("DELETE", `/hr/advances/${farAdvance.id}`, undefined, "owner1")).status, 403);
+});
+
 test("the Super Admin can sign in as any job, with only that job's rights, and go back", async () => {
   const asCashier = { roleId: await roleId("cashier"), branchId: branches[0].id };
   for (const who of ["owner1", "cashier1", undefined]) assert.equal((await api("POST", "/auth/act-as", asCashier, who)).status, 403);

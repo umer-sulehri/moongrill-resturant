@@ -128,6 +128,7 @@ const RULES: Rule[] = [
   // People and money
   ["GET", /^\/hr$/, ["employees.manage", "payroll.manage"]],
   ["POST PATCH", /^\/hr\/payroll/, ["payroll.manage"]],
+  ["POST DELETE", /^\/hr\/advances/, ["payroll.manage"]],
   ["POST PATCH DELETE", /^\/hr\//, ["employees.manage"]],
   ["GET", /^\/finance$/, ["finance.view"]],
   ["POST DELETE", /^\/finance\//, ["finance.manage"]],
@@ -151,6 +152,7 @@ const PATH_TABLES: Array<[RegExp, string]> = [
   [/^\/finance\/transactions\/(\d+)/, "finance_transactions"],
   [/^\/hr\/employees\/(\d+)/, "employees"],
   [/^\/hr\/payroll\/(\d+)/, "payroll_records"],
+  [/^\/hr\/advances\/(\d+)/, "salary_advances"],
 ];
 /** Records named inside a request body. */
 const BODY_TABLES: Record<string, string> = {

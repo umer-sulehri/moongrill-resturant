@@ -280,6 +280,24 @@ export const payrollRecordsTable = pgTable("payroll_records", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+/** Money an employee takes before payday. Salary slips take it off, oldest first. */
+export const salaryAdvancesTable = pgTable("salary_advances", {
+  id: serial("id").primaryKey(),
+  employeeId: integer("employee_id")
+    .notNull()
+    .references(() => employeesTable.id, { onDelete: "cascade" }),
+  employeeName: text("employee_name").notNull(),
+  branchId: integer("branch_id").references(() => branchesTable.id, { onDelete: "set null" }),
+  amount: doublePrecision("amount").notNull(),
+  /** How much of it salary slips have already taken off. */
+  takenOff: doublePrecision("taken_off").notNull().default(0),
+  date: text("date").notNull(), // YYYY-MM-DD
+  paymentMethod: text("payment_method").notNull().default("cash"), // cash | bank | mobile_wallet
+  note: text("note"),
+  givenBy: text("given_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // ── 7. Finance & Accounting ─────────────────────────────────────────────────
 export const financeTransactionsTable = pgTable("finance_transactions", {
   id: serial("id").primaryKey(),

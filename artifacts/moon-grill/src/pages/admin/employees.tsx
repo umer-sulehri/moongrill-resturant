@@ -9,6 +9,8 @@ import { rs } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Printer, CheckCircle2, XCircle, Trash2, X } from "lucide-react";
 import { Field } from "@/components/field";
+import { AdvanceList, GiveAdvance, advanceLeft } from "@/components/staff-advances";
+import { useStaff } from "@/lib/staff";
 import { Moon } from "@/components/pill";
 
 const DEPARTMENTS = ["Management", "Front of House", "Kitchen", "Inventory", "Delivery", "Finance", "HR"];
@@ -17,11 +19,14 @@ export default function EmployeesPage() {
   const { scope } = useAdminScope();
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"employees" | "attendance" | "leaves" | "payroll">("employees");
+  const [tab, setTab] = useState<"employees" | "attendance" | "leaves" | "advances" | "payroll">("employees");
   const [showAddEmp, setShowAddEmp] = useState(false);
   const [showAtt, setShowAtt] = useState(false);
   const [showLeave, setShowLeave] = useState(false);
   const [showPayroll, setShowPayroll] = useState(false);
+  const { can } = useStaff();
+  const canPay = can("payroll.manage");
+  const [advanceFor, setAdvanceFor] = useState<number | "choose" | null>(null);
   const [slip, setSlip] = useState<HrResponse["payroll"][number] | null>(null);
 
   const { data, isLoading } = useQuery({
@@ -176,8 +181,10 @@ export default function EmployeesPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp", "hr"] });
       setShowPayroll(false);
+      setPayForm((f) => ({ ...f, employeeId: "", advances: "0" }));
       toast({ title: "Salary slip made" });
     },
+    onError: (e: Error) => toast({ title: "Slip not made", description: e.message, variant: "destructive" }),
   });
 
   const markPaid = useMutation({
@@ -192,6 +199,13 @@ export default function EmployeesPage() {
   const summary = data?.summary;
   const employees = data?.employees ?? [];
   const roles = rolesData?.roles ?? [];
+  const payPerson = employees.find((e) => e.id === Number(payForm.employeeId));
+  const payOwed = payPerson ? advanceLeft(data?.advances, payPerson.id) : 0;
+  const n = (v: string) => Number(v) || 0;
+  const payBefore = payPerson
+    ? Math.max(0, payPerson.baseSalary + n(payForm.allowances) + Math.round(n(payForm.overtimeHours) * (n(payForm.overtimeRate) || 500)) + n(payForm.bonuses) - n(payForm.deductions) - n(payForm.unpaidLeaveDeduction))
+    : 0;
+  const payProblem = !payPerson ? "Choose an employee" : n(payForm.advances) > payOwed ? "Advance is too much" : n(payForm.advances) > payBefore ? "Advance is more than the salary" : "";
 
   return (
     <AdminLayout
@@ -202,6 +216,9 @@ export default function EmployeesPage() {
           <button onClick={() => setShowAtt(true)} className="rounded-lg border bg-card px-3 py-2 text-xs font-medium hover:border-primary">
             Mark attendance
           </button>
+          {canPay && <button onClick={() => setAdvanceFor("choose")} data-testid="button-give-advance" className="rounded-lg border bg-card px-3 py-2 text-xs font-medium hover:border-primary">
+            Give advance
+          </button>}
           <button onClick={() => setShowPayroll(true)} className="rounded-lg border bg-card px-3 py-2 text-xs font-medium hover:border-primary">
             Make salary slip
           </button>
@@ -235,6 +252,7 @@ export default function EmployeesPage() {
           { id: "employees", label: `Employees (${employees.length})` },
           { id: "attendance", label: `Attendance (${data?.attendance.length ?? 0})` },
           { id: "leaves", label: `Leave (${data?.leaves.length ?? 0})` },
+          { id: "advances", label: `Advances (${data?.advances?.length ?? 0})` },
           { id: "payroll", label: `Salaries (${data?.payroll.length ?? 0})` },
         ].map((t) => (
           <button
@@ -260,6 +278,7 @@ export default function EmployeesPage() {
                   <th className="px-4 py-3">Phone</th>
                   <th className="px-4 py-3">Joined</th>
                   <th className="px-4 py-3">Monthly salary</th>
+                  <th className="px-4 py-3">Advance to take off</th>
                   <th className="px-4 py-3">Job</th>
                 </tr>
               </thead>
@@ -274,6 +293,10 @@ export default function EmployeesPage() {
                     <td className="px-4 py-3 font-mono text-muted-foreground">{e.phone}</td>
                     <td className="px-4 py-3 font-mono text-muted-foreground">{niceDate(e.joiningDate)}</td>
                     <td className="px-4 py-3 font-mono font-semibold">{rs(e.baseSalary)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      {advanceLeft(data?.advances, e.id) > 0 && <span className="mr-2 font-mono font-semibold text-amber-800">{rs(advanceLeft(data?.advances, e.id))}</span>}
+                      {canPay ? <button onClick={() => setAdvanceFor(e.id)} aria-label={`Give advance to ${e.name}`} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] hover:border-primary hover:text-primary"><Plus className="h-3 w-3" /> Advance</button> : !advanceLeft(data?.advances, e.id) && "—"}
+                    </td>
                     <td className="px-4 py-3">
                       <select
                         aria-label={`Job of ${e.name}`}
@@ -287,7 +310,7 @@ export default function EmployeesPage() {
                         ))}
                       </select>
                       <button
-                        onClick={() => confirm(`Delete employee ${e.name}?`) && deleteEmp.mutate(e.id)}
+                        onClick={() => confirm(`Delete employee ${e.name}?${advanceLeft(data?.advances, e.id) > 0 ? ` They still have ${rs(advanceLeft(data?.advances, e.id))} of advance to give back.` : ""}`) && deleteEmp.mutate(e.id)}
                         className="rounded-md border border-rose-200 text-rose-700 p-1 hover:bg-rose-50 inline-flex align-middle"
                         title="Delete employee"
                       >
@@ -376,6 +399,8 @@ export default function EmployeesPage() {
             </table>
           </div>
         </Panel>
+      ) : tab === "advances" && data ? (
+        <AdvanceList data={data} canChange={canPay} onGive={() => setAdvanceFor("choose")} />
       ) : (
         <Panel title="Salary slips">
           <div className="overflow-x-auto">
@@ -613,13 +638,18 @@ export default function EmployeesPage() {
         </div>
       )}
 
+      {advanceFor !== null && data && <GiveAdvance data={data} employeeId={advanceFor === "choose" ? null : advanceFor} onClose={() => setAdvanceFor(null)} />}
+
       {/* Generate Payroll Modal */}
       {showPayroll && (
         <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
           <div className="bg-card rounded-2xl border max-w-lg w-full p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4"><h3 className="font-display text-2xl">Make a salary slip</h3><button aria-label="Close" onClick={() => setShowPayroll(false)}><X className="h-5 w-5" /></button></div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <Field label="Employee *" className="col-span-2"><select value={payForm.employeeId} onChange={(e) => setPayForm({ ...payForm, employeeId: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background">
+              <Field label="Employee *" className="col-span-2"><select value={payForm.employeeId} onChange={(e) => {
+                const person = employees.find((x) => x.id === Number(e.target.value));
+                setPayForm({ ...payForm, employeeId: e.target.value, advances: String(person ? Math.min(advanceLeft(data?.advances, person.id), person.baseSalary) : 0) });
+              }} data-testid="slip-employee" className="w-full rounded-lg border px-3 py-2 bg-background">
                 <option value="">Choose employee...</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name} — Base {rs(e.baseSalary)}</option>)}
               </select></Field>
@@ -628,13 +658,20 @@ export default function EmployeesPage() {
               <div><label className="block mb-1">Extra hours</label><input type="number" value={payForm.overtimeHours} onChange={(e) => setPayForm({ ...payForm, overtimeHours: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">Pay for each extra hour (Rs.)</label><input type="number" value={payForm.overtimeRate} onChange={(e) => setPayForm({ ...payForm, overtimeRate: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">Bonus (Rs.)</label><input type="number" value={payForm.bonuses} onChange={(e) => setPayForm({ ...payForm, bonuses: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
-              <div><label className="block mb-1">Advance already given (Rs.)</label><input type="number" value={payForm.advances} onChange={(e) => setPayForm({ ...payForm, advances: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
+              <div><label className="block mb-1" htmlFor="slip-advance">Advance to take off (Rs.)</label><input id="slip-advance" type="number" min={0} max={payOwed} value={payForm.advances} onChange={(e) => setPayForm({ ...payForm, advances: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">Other money to take off (Rs.)</label><input type="number" value={payForm.deductions} onChange={(e) => setPayForm({ ...payForm, deductions: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
               <div><label className="block mb-1">For unpaid leave (Rs.)</label><input type="number" value={payForm.unpaidLeaveDeduction} onChange={(e) => setPayForm({ ...payForm, unpaidLeaveDeduction: e.target.value })} className="w-full rounded-lg border px-3 py-2 bg-background" /></div>
+              {payPerson && (
+                <div className="col-span-2 space-y-1 rounded-lg border bg-secondary/40 p-3 text-sm" data-testid="slip-sum">
+                  <p className="flex justify-between text-muted-foreground"><span>Advance {payPerson.name} took</span><span>{rs(payOwed)}</span></p>
+                  {payOwed > n(payForm.advances) && <p className="flex justify-between text-muted-foreground"><span>Left for the next salary</span><span>{rs(payOwed - n(payForm.advances))}</span></p>}
+                  <p className="flex justify-between font-semibold"><span>To pay now</span><span>{rs(Math.max(0, payBefore - n(payForm.advances)))}</span></p>
+                </div>
+              )}
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowPayroll(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button disabled={!payForm.employeeId} onClick={() => genPayroll.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">{payForm.employeeId ? "Make slip" : "Choose an employee"}</button>
+              <button disabled={!!payProblem || genPayroll.isPending} onClick={() => genPayroll.mutate()} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">{payProblem || "Make slip"}</button>
             </div>
           </div>
         </div>
