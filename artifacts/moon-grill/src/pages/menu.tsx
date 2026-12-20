@@ -4,10 +4,11 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Search, Plus, AlertCircle, X } from "lucide-react";
-import { SiteLayout, PageHead, useCurrentBranch, BranchStatus } from "@/components/site-layout";
+import { SiteLayout, useCurrentBranch } from "@/components/site-layout";
+import { Stepper } from "@/components/floating-cart";
 import { DishImage } from "@/components/dish-image";
 import { ItemCustomizer } from "@/components/item-customizer";
-import { useStore } from "@/lib/store";
+import { useStore, type CartLine } from "@/lib/store";
 import { pkr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -18,9 +19,12 @@ const SERVICES: { v: GetBranchMenuServiceType | ""; l: string }[] = [
   { v: "dine_in", l: "Dine-in" },
 ];
 
-function DishCard({ it, onAdd }: { it: CustomerMenuItem; onAdd: (it: CustomerMenuItem) => void }) {
+function DishCard({ it, lines, onAdd, setQty }: { it: CustomerMenuItem; lines: CartLine[]; onAdd: (it: CustomerMenuItem) => void; setQty: (key: string, q: number) => void }) {
+  const inOrder = lines.reduce((n, l) => n + l.quantity, 0);
+  // With nothing to choose there is one line in the order, so the amount can be changed right here.
+  const simple = !it.variants.length && !it.addonGroups.length && lines.length === 1 ? lines[0] : null;
   return (
-    <article data-testid={`card-item-${it.id}`} className={cn("group flex gap-3 rounded-2xl border bg-card p-3 transition-shadow hover:shadow-lg hover:shadow-[hsl(16_70%_45%/0.08)]", !it.isAvailable && "opacity-60")}>
+    <article data-testid={`card-item-${it.id}`} className={cn("group flex gap-3 rounded-2xl border bg-card p-3 transition-shadow", inOrder > 0 && "border-primary/60", "hover:shadow-lg hover:shadow-[hsl(16_70%_45%/0.08)]", !it.isAvailable && "opacity-60")}>
       <DishImage url={it.imageUrl} name={it.name} hint={it.categoryName} className="h-24 w-24 shrink-0 rounded-xl" />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-start justify-between gap-2">
@@ -38,9 +42,11 @@ function DishCard({ it, onAdd }: { it: CustomerMenuItem; onAdd: (it: CustomerMen
           ) : (
             <span className="font-semibold text-primary" data-testid={`text-price-${it.id}`}>{pkr(it.price)}</span>
           )}
-          {it.isAvailable ? (
+          {simple && it.isAvailable ? (
+            <Stepper name={it.name} quantity={simple.quantity} onChange={(q) => setQty(simple.key, q)} id={it.id} />
+          ) : it.isAvailable ? (
             <button onClick={() => onAdd(it)} aria-label={`Add ${it.name}`} data-testid={`button-add-${it.id}`} className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90">
-              <Plus className="h-4 w-4" /> Add
+              <Plus className="h-4 w-4" /> Add{inOrder > 0 && <span className="ml-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-card px-1 text-[11px] font-bold text-primary" aria-label={`${inOrder} in your order`}>{inOrder}</span>}
             </button>
           ) : (
             <span className="shrink-0 rounded-full bg-muted px-3 py-1.5 text-xs font-semibold">Sold out</span>
@@ -52,7 +58,7 @@ function DishCard({ it, onAdd }: { it: CustomerMenuItem; onAdd: (it: CustomerMen
 }
 
 export default function MenuPage() {
-  const { branchId, addLine, setBranchPickerOpen, setCartOpen } = useStore();
+  const { branchId, addLine, setBranchPickerOpen, cart, setQty } = useStore();
   const { branch } = useCurrentBranch();
   const [search, setSearch] = useState("");
   const [svc, setSvc] = useState<GetBranchMenuServiceType | "">("");
@@ -114,31 +120,44 @@ export default function MenuPage() {
     if (it.variants.length || it.addonGroups.length) return setOpen(it);
     if (!branchId) return;
     addLine({ branchId, menuItemId: it.id, name: it.name, imageUrl: it.imageUrl, variantId: null, variantName: null, addonOptionIds: [], addonLabels: [], unitPrice: it.price, quantity: 1, specialInstructions: "" });
-    setCartOpen(true);
   }
 
   return (
     <SiteLayout>
-      <PageHead eyebrow={branch?.name ?? "Moon Grill"} title="The Menu" sub="Pick a category, tap Add, then open your order to check out." />
-      {branch && <div className="flex justify-center py-3"><BranchStatus b={branch} /></div>}
-      <div className="sticky top-16 sm:top-[72px] z-30 bg-background/95 backdrop-blur border-b">
-        <div className="mx-auto max-w-7xl px-3 sm:px-4 pt-2.5 flex flex-col md:flex-row gap-2 md:items-center md:justify-between">
-          <div className="relative md:w-80">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search any dish" aria-label="Search any dish" className="h-10 pl-9 pr-9 rounded-full bg-card" data-testid="input-menu-search" />
-            {search && <button onClick={() => setSearch("")} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2"><X className="h-4 w-4" /></button>}
-          </div>
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+      <section className="relative isolate overflow-hidden bg-[hsl(22_28%_8%)] text-[hsl(40_60%_98%)]">
+        <img src="/images/hero-bbq.jpg" alt="" className="absolute inset-0 -z-10 h-full w-full object-cover object-[60%_60%] sm:inset-y-0 sm:left-auto sm:right-0 sm:w-2/3" />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[hsl(22_28%_8%/0.94)] via-[hsl(22_28%_8%/0.55)] to-[hsl(22_28%_8%/0.1)] sm:bg-gradient-to-r sm:from-[hsl(22_28%_8%)] sm:from-35% sm:via-[hsl(22_28%_8%/0.75)] sm:via-60% sm:to-[hsl(22_28%_8%/0.1)]" />
+        <div className="mx-auto max-w-7xl px-4 pb-6 pt-24 sm:py-16 lg:py-20">
+          {branch && (
+            <p className="inline-flex items-center gap-2 text-sm font-medium">
+              <span className={cn("h-2.5 w-2.5 rounded-full", branch.isOpen && branch.acceptingOrders ? "bg-emerald-400" : "bg-rose-400")} />
+              {!branch.isOpen ? "Closed now" : branch.acceptingOrders ? "Open now, taking orders" : "Open, but not taking online orders"}
+            </p>
+          )}
+          <h1 className="mt-2 max-w-xl text-balance font-display text-4xl leading-[1.05] sm:text-6xl">What would you like to eat?</h1>
+          <p className="mt-3 max-w-md text-sm opacity-90 sm:text-base">Tap Add on the dishes you like, then tap Checkout.</p>
+          <div className="mt-5 flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Show dishes for">
             {SERVICES.map((s) => (
-              <button key={s.l} onClick={() => setSvc(s.v)} data-testid={`filter-service-${s.v || "all"}`} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs border transition-colors", svc === s.v ? "bg-foreground text-background border-foreground" : "hover:border-primary")}>{s.l}</button>
+              <button key={s.l} type="button" aria-pressed={svc === s.v} onClick={() => setSvc(s.v)} data-testid={`filter-service-${s.v || "all"}`} className={cn("h-10 rounded-full border px-3 text-[13px] font-medium transition-colors sm:px-4 sm:text-sm", svc === s.v ? "border-[hsl(40_60%_98%)] bg-[hsl(40_60%_98%)] text-[hsl(22_28%_10%)]" : "border-white/45 bg-black/25 hover:bg-black/45")}>{s.l}</button>
             ))}
           </div>
         </div>
-        <div ref={bar} className="relative mx-auto max-w-7xl px-3 sm:px-4 py-2.5 flex gap-2 overflow-x-auto no-scrollbar">
-          {groups.map(({ c }) => (
-            <button key={c.id} data-cat={c.id} onClick={() => jump(c.id)} data-testid={`tab-category-${c.id}`} className={cn("shrink-0 rounded-full px-4 py-1.5 text-sm font-medium transition-colors", active === c.id ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-secondary/70")}>{c.name}</button>
-          ))}
+      </section>
+      <div className="sticky top-16 sm:top-[72px] z-30 bg-background border-b">
+        <div className="mx-auto max-w-7xl px-3 pt-3 sm:px-4">
+          <div className="relative md:max-w-md">
+            <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a dish, e.g. karahi" aria-label="Search any dish" className="h-11 rounded-full bg-card pl-11 pr-11 text-base" data-testid="input-menu-search" />
+            {search && <button onClick={() => setSearch("")} aria-label="Clear search" className="absolute right-1 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center"><X className="h-4 w-4" /></button>}
+          </div>
         </div>
+        <nav ref={bar} aria-label="Parts of the menu" className="relative mx-auto flex max-w-7xl gap-2 overflow-x-auto px-3 py-2.5 no-scrollbar sm:px-4">
+          {groups.map(({ c }) => (
+            <button key={c.id} data-cat={c.id} onClick={() => jump(c.id)} data-testid={`tab-category-${c.id}`} aria-current={active === c.id || undefined} className={cn("inline-flex h-11 shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-4 text-sm font-medium transition-colors", active === c.id ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary")}>
+              <DishImage url={c.imageUrl} name={c.name} className="h-9 w-9 rounded-full" />{c.name}
+            </button>
+          ))}
+        </nav>
       </div>
 
       <div className="mx-auto max-w-7xl px-3 sm:px-4 py-6 sm:py-10">
@@ -152,21 +171,17 @@ export default function MenuPage() {
         {isError && <div className="text-center py-16"><p className="font-display text-2xl">The menu did not load</p><Button variant="outline" className="mt-4 rounded-full" onClick={() => refetch()}>Try again</Button></div>}
         {data && groups.length === 0 && <div className="text-center py-16"><p className="font-display text-2xl sm:text-3xl">No dish found</p><p className="text-muted-foreground mt-2 text-sm">Try a shorter word, or choose "Everything".</p></div>}
         {groups.map(({ c, count, sections }) => (
-          <section key={c.id} id={`cat-${c.id}`} className="scroll-mt-44 mb-12 sm:mb-16">
-            <div className="relative mb-5 h-28 sm:h-40 overflow-hidden rounded-2xl">
-              <DishImage url={c.imageUrl} name={c.name} className="absolute inset-0 h-full w-full" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[hsl(22_28%_10%/0.85)] to-[hsl(22_28%_10%/0.15)]" />
-              <div className="absolute bottom-4 left-5 text-[hsl(40_60%_98%)]">
-                <h2 className="font-display text-3xl sm:text-5xl leading-none">{c.name}</h2>
-                <p className="mt-1.5 text-xs sm:text-sm opacity-80">{count} {count === 1 ? "dish" : "dishes"}</p>
-              </div>
+          <section key={c.id} id={`cat-${c.id}`} className="scroll-mt-48 mb-10 sm:mb-14">
+            <div className="mb-4 flex items-baseline gap-3">
+              <h2 className="font-display text-3xl sm:text-4xl">{c.name}</h2>
+              <p className="text-sm text-muted-foreground">{count} {count === 1 ? "dish" : "dishes"}</p>
             </div>
             {sections.map((s) => (
               <div key={s.id} className="mb-7">
                 {(sections.length > 1 || s.name !== c.name) && (
-                  <div className="mb-3 flex items-center gap-3"><h3 className="font-display text-2xl text-primary">{s.name}</h3><span className="flex-1 gold-rule" /></div>
+                  <div className="mb-3 flex items-center gap-3"><h3 className="font-semibold text-primary">{s.name}</h3><span className="flex-1 gold-rule" /></div>
                 )}
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">{s.items.map((it) => <DishCard key={it.id} it={it} onAdd={add} />)}</div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">{s.items.map((it) => <DishCard key={it.id} it={it} lines={cart.filter((l) => l.menuItemId === it.id)} onAdd={add} setQty={setQty} />)}</div>
               </div>
             ))}
           </section>
@@ -175,8 +190,7 @@ export default function MenuPage() {
       <ItemCustomizer item={open} open={!!open} onOpenChange={(v) => !v && setOpen(null)} onAdd={(l) => {
         if (!branchId) return;
         addLine({ ...l, branchId });
-        setCartOpen(true);
-      }} />
+          }} />
     </SiteLayout>
   );
 }

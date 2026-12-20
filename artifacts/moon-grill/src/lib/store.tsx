@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface CartLine {
   key: string;
@@ -41,7 +41,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return v ? Number(v) : null;
   });
   const [branchPickerOpen, setBranchPickerOpen] = useState(false);
-  const [cartOpen, setCartOpen] = useState(false);
+  const [cartOpen, setCartOpenState] = useState(false);
+  /** True after the guest hid the order card, so adding more dishes does not open it again. */
+  const hidden = useRef(false);
+  const setCartOpen = useCallback((v: boolean) => {
+    hidden.current = !v;
+    setCartOpenState(v);
+  }, []);
   const [cart, setCart] = useState<CartLine[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(CK) || "[]");
@@ -52,6 +58,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     localStorage.setItem(CK, JSON.stringify(cart));
+    if (!cart.length) hidden.current = false;
   }, [cart]);
 
   const setBranchId = useCallback((id: number) => {
@@ -67,12 +74,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (found) return c.map((x) => (x === found ? { ...x, quantity: x.quantity + l.quantity } : x));
       return [...c, { ...l, key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }];
     });
+    if (!hidden.current) setCartOpenState(true);
   }, []);
   const setQty = useCallback((key: string, q: number) => {
     setCart((c) => (q <= 0 ? c.filter((x) => x.key !== key) : c.map((x) => (x.key === key ? { ...x, quantity: q } : x))));
   }, []);
   const removeLine = useCallback((key: string) => setCart((c) => c.filter((x) => x.key !== key)), []);
-  const clearCart = useCallback(() => setCart([]), []);
+  const clearCart = useCallback(() => { setCart([]); setCartOpenState(false); }, []);
 
   const value = useMemo<Store>(
     () => ({
@@ -90,7 +98,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       count: cart.reduce((a, l) => a + l.quantity, 0),
       subtotal: cart.reduce((a, l) => a + l.unitPrice * l.quantity, 0),
     }),
-    [branchId, setBranchId, branchPickerOpen, cart, cartOpen, addLine, setQty, removeLine, clearCart],
+    [branchId, setBranchId, branchPickerOpen, cart, cartOpen, setCartOpen, addLine, setQty, removeLine, clearCart],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useGetHomepageContent, useListBranches, type Branch } from "@workspace/api-client-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ShoppingBag, MapPin, Phone, Clock, Menu as MenuIcon, X, Minus, Plus, Trash2, Navigation, MessageCircle, ChevronDown, Home as HomeIcon, UtensilsCrossed, Search as TrackIcon, ArrowRight } from "lucide-react";
+import { ShoppingBag, MapPin, Phone, Clock, Menu as MenuIcon, X, Navigation, MessageCircle, ChevronDown, Home as HomeIcon, UtensilsCrossed, Search as TrackIcon, ArrowRight } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { pkr } from "@/lib/format";
-import { DishImage } from "@/components/dish-image";
+import { FloatingCart } from "@/components/floating-cart";
 import { Moon } from "@/components/pill";
 import { cn } from "@/lib/utils";
 import { IN_PHONE_APP } from "@/lib/staff";
@@ -104,67 +101,6 @@ function BranchPicker() {
   );
 }
 
-function CartDrawer() {
-  const { cart, cartOpen, setCartOpen, setQty, removeLine, subtotal } = useStore();
-  const list = useRef<HTMLDivElement>(null);
-  // The dish just added is the last one, so bring it into view.
-  useEffect(() => {
-    if (!cartOpen) return;
-    const t = requestAnimationFrame(() => list.current?.scrollTo(0, list.current.scrollHeight));
-    return () => cancelAnimationFrame(t);
-  }, [cartOpen, cart.length]);
-  const [, nav] = useLocation();
-  return (
-    <Sheet open={cartOpen} onOpenChange={setCartOpen}>
-      <SheetContent className="bg-background w-full sm:max-w-md flex flex-col p-0">
-        <div className="p-6 border-b">
-          <SheetTitle className="font-display text-3xl">Your order</SheetTitle>
-          <p className="text-sm text-muted-foreground">{cart.length ? `${cart.length} dish${cart.length > 1 ? "es" : ""} on the table` : "Nothing on the grill yet"}</p>
-        </div>
-        <div ref={list} className="flex-1 overflow-y-auto p-4 space-y-3">
-          {cart.length === 0 && (
-            <div className="text-center py-16">
-              <Moon className="h-12 w-12 mx-auto text-accent" />
-              <p className="font-display text-2xl mt-4">The coals are waiting</p>
-              <p className="text-sm text-muted-foreground mt-1">Add a karahi, a steak, or something sweet.</p>
-              <Button className="mt-6 rounded-full" onClick={() => { setCartOpen(false); nav("/menu"); }} data-testid="button-browse-menu">Browse the menu</Button>
-            </div>
-          )}
-          {cart.map((l) => (
-            <div key={l.key} className="flex gap-3 rounded-xl bg-card border p-3 rise" data-testid={`cart-line-${l.key}`}>
-              <DishImage url={l.imageUrl} name={l.name} className="h-16 w-16 shrink-0 rounded-lg" />
-              <div className="flex-1 min-w-0">
-                <div className="flex justify-between gap-2">
-                  <p className="font-medium leading-tight">{l.name}</p>
-                  <button onClick={() => removeLine(l.key)} data-testid={`button-remove-${l.key}`} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
-                </div>
-                <p className="text-xs text-muted-foreground">{[l.variantName, ...l.addonLabels].filter(Boolean).join(" · ")}</p>
-                {l.specialInstructions && <p className="text-xs italic text-muted-foreground">"{l.specialInstructions}"</p>}
-                <div className="mt-2 flex items-center justify-between">
-                  <div className="flex items-center rounded-full border bg-background">
-                    <button className="p-1.5" onClick={() => setQty(l.key, l.quantity - 1)} data-testid={`button-dec-${l.key}`}><Minus className="h-3 w-3" /></button>
-                    <span className="w-6 text-center text-sm tabular-nums">{l.quantity}</span>
-                    <button className="p-1.5" onClick={() => setQty(l.key, l.quantity + 1)} data-testid={`button-inc-${l.key}`}><Plus className="h-3 w-3" /></button>
-                  </div>
-                  <span className="font-semibold text-sm">{pkr(l.unitPrice * l.quantity)}</span>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-        {cart.length > 0 && (
-          <div className="border-t p-6 space-y-3 bg-card">
-            <div className="flex justify-between text-lg"><span>Subtotal</span><span className="font-semibold" data-testid="text-cart-subtotal">{pkr(subtotal)}</span></div>
-            <p className="text-xs text-muted-foreground">Taxes, service and delivery calculated at checkout.</p>
-            <Button className="w-full h-12 rounded-full text-base" data-testid="button-checkout" onClick={() => { setCartOpen(false); nav("/checkout"); }}>Proceed to checkout</Button>
-            <Button variant="outline" className="w-full h-12 rounded-full text-base" data-testid="button-add-more" onClick={() => setCartOpen(false)}>Add more dishes</Button>
-          </div>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
-}
-
 const NAV = [
   { href: "/", label: "Home" },
   { href: "/menu", label: "Menu" },
@@ -175,7 +111,7 @@ const NAV = [
 ];
 
 export function SiteLayout({ children }: { children: ReactNode }) {
-  const { count, setCartOpen, setBranchPickerOpen } = useStore();
+  const { count, cartOpen, setCartOpen, setBranchPickerOpen } = useStore();
   const { branch, branches } = useCurrentBranch();
   const { data: content } = useGetHomepageContent();
   const site = content?.settings;
@@ -282,7 +218,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             <span className="hidden md:block h-6 w-px bg-border" />
 
             <button
-              onClick={() => setCartOpen(true)}
+              onClick={() => setCartOpen(!cartOpen)}
               aria-label="Your order" data-testid="button-cart"
               className={cn(
                 "relative h-10 w-10 grid place-items-center rounded-full border border-border bg-white text-foreground hover:border-primary transition-transform",
@@ -359,7 +295,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           <UtensilsCrossed className="h-4 w-4 mb-0.5" />
           Menu
         </Link>
-        <button onClick={() => setCartOpen(true)} className="relative flex flex-col items-center justify-center py-1 rounded-xl text-[11px] font-medium text-muted-foreground">
+        <button onClick={() => setCartOpen(!cartOpen)} className="relative flex flex-col items-center justify-center py-1 rounded-xl text-[11px] font-medium text-muted-foreground">
           <div className="relative">
             <ShoppingBag className="h-4 w-4 mb-0.5" />
             {count > 0 && <span className="absolute -top-1.5 -right-2.5 h-4 min-w-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-bold grid place-items-center">{count}</span>}
@@ -373,7 +309,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       </nav>
 
       <BranchPicker />
-      <CartDrawer />
+      <FloatingCart />
     </div>
   );
 }
