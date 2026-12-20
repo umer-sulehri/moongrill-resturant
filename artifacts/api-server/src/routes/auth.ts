@@ -428,4 +428,28 @@ router.patch("/auth/users/:id", async (req: Request, res: Response) => {
   }
 });
 
+/** The person is signed out at once. Orders and bills they made keep their name. */
+router.delete("/auth/users/:id", async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (id === req.staff?.id) {
+      res.status(400).json({ error: "You cannot delete your own login." });
+      return;
+    }
+    const [gone] = await db
+      .delete(staffUsersTable)
+      .where(eq(staffUsersTable.id, id))
+      .returning({ username: staffUsersTable.username });
+    if (!gone) {
+      res.status(404).json({ error: "This login was already deleted." });
+      return;
+    }
+    req.log.info({ username: gone.username, by: req.staff?.username }, "Staff login deleted");
+    res.json({ deleted: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to delete staff login");
+    res.status(500).json({ error: "The login was not deleted. Please try again." });
+  }
+});
+
 export default router;

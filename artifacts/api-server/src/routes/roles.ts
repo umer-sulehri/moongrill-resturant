@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, asc, sql } from "drizzle-orm";
 import { z } from "zod/v4";
-import { db, rolesTable } from "@workspace/db";
+import { db, rolesTable, staffUsersTable } from "@workspace/db";
 import { ALL_PERMISSIONS, ensureErpSeeded } from "../lib/seedErp";
 
 const router: IRouter = Router();
@@ -103,6 +103,16 @@ router.delete("/roles/:id", async (req: Request, res: Response) => {
     }
     if (existing.isSystem) {
       res.status(400).json({ error: "System roles (Super Admin / Owner) cannot be deleted, though their permissions can be viewed." });
+      return;
+    }
+    const users = await db
+      .select({ username: staffUsersTable.username })
+      .from(staffUsersTable)
+      .where(eq(staffUsersTable.roleId, id));
+    if (users.length) {
+      res.status(409).json({
+        error: `${users.map((u) => u.username).join(", ")} still ${users.length === 1 ? "has" : "have"} this job. Delete the login or give it another job first.`,
+      });
       return;
     }
     await db.delete(rolesTable).where(eq(rolesTable.id, id));

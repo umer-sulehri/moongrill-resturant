@@ -529,6 +529,27 @@ test("desktop logins are separate, and only the Super Admin controls them", asyn
   assert.equal((await signIn(person.username, APP)).status, 401);
 });
 
+test("only the Super Admin deletes logins, and a job in use stays", async () => {
+  const job = (await api("POST", "/roles", { name: `Helper ${run}`, permissions: ["orders.view"] }, "super")).body;
+  const username = `helper_${run}`;
+  const made = await api("POST", "/auth/users", { username, fullName: "Helper", password: PASSWORD, roleId: job.id, branchId: branches[0].id }, "super");
+  assert.equal(made.status, 201);
+  cookies.helper = (await login(username)).cookie;
+  assert.equal((await api("GET", "/orders", undefined, "helper")).status, 200);
+  const del = (id, who) => api("DELETE", `/auth/users/${id}`, undefined, who);
+  assert.equal((await del(made.body.id)).status, 401);
+  for (const who of ["owner1", "cashier1", "helper"]) assert.equal((await del(made.body.id, who)).status, 403, who);
+  const me = (await api("GET", "/auth/me", undefined, "super")).body.user.id;
+  assert.equal((await del(me, "super")).status, 400, "not yourself");
+  const used = await api("DELETE", `/roles/${job.id}`, undefined, "super");
+  assert.ok(used.status === 409 && used.body.error.includes(username), JSON.stringify(used.body));
+  assert.equal((await del(made.body.id, "super")).status, 200);
+  assert.equal((await del(made.body.id, "super")).status, 404);
+  assert.equal((await api("GET", "/orders", undefined, "helper")).status, 401, "signed out at once");
+  assert.ok(!(await login(username)).cookie);
+  assert.equal((await api("DELETE", `/roles/${job.id}`, undefined, "super")).status, 200);
+});
+
 test("the Super Admin can sign in as any job, with only that job's rights, and go back", async () => {
   const asCashier = { roleId: await roleId("cashier"), branchId: branches[0].id };
   for (const who of ["owner1", "cashier1", undefined]) assert.equal((await api("POST", "/auth/act-as", asCashier, who)).status, 403);

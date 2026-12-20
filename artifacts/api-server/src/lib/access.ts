@@ -36,6 +36,7 @@ const STOCK_READ = [
 const RULES: Rule[] = [
   ["GET", /^\/healthz$/, "public"],
   ["GET POST PATCH", /^\/auth\//, "public"], // checks its own callers
+  ["DELETE", /^\/auth\/users\/\d+$/, "super"],
 
   // Public website
   ["GET", /^\/branches(\/\d+)?$/, "public"],

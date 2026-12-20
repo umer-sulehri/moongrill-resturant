@@ -77,6 +77,17 @@ export default function RolesPage() {
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
+  const [deleteUser, setDeleteUser] = useState<{ id: number; username: string; fullName: string; roleName: string } | null>(null);
+  const deleteStaffUser = useMutation({
+    mutationFn: (id: number) => erpApi.deleteStaffUser(id),
+    onSuccess: () => toast({ title: `Login ${deleteUser?.username} deleted` }),
+    onError: (e: Error) => toast({ title: "Not deleted", description: e.message, variant: "destructive" }),
+    onSettled: () => {
+      setDeleteUser(null);
+      qc.invalidateQueries({ queryKey: ["auth", "users"] });
+    },
+  });
+
   const selectedRole: RoleRecord | null = roles.find((r) => r.id === selectedId) ?? roles[0] ?? null;
 
   useEffect(() => {
@@ -242,10 +253,11 @@ export default function RolesPage() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          deleteRole.mutate(r.id);
+                          if (confirm(`Delete the job ${r.name}?`)) deleteRole.mutate(r.id);
                         }}
                         className="text-muted-foreground hover:text-rose-600"
-                        title="Delete custom role"
+                        title="Delete this job"
+                        aria-label={`Delete the job ${r.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -365,7 +377,7 @@ export default function RolesPage() {
                 <th className="px-4 py-3">Branch</th>
                 <th className="px-4 py-3">Job</th>
                 <th className="px-4 py-3">Can open</th>
-                <th className="px-4 py-3 text-right">Password</th>
+                <th className="px-4 py-3 text-right">Change</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -418,6 +430,15 @@ export default function RolesPage() {
                     >
                       New password
                     </button>
+                    {isSuperAdmin && u.id !== authData?.user?.id && (
+                      <button
+                        data-testid={`delete-user-${u.username}`}
+                        onClick={() => setDeleteUser(u)}
+                        className="ml-1.5 inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-[11px] text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
                 );
@@ -473,6 +494,23 @@ export default function RolesPage() {
               <button onClick={() => setResetPwdUser(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
               <button disabled={newPassword.length < 8} onClick={() => updateStaffUser.mutate({ id: resetPwdUser.id, password: newPassword })} className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-xs font-medium disabled:opacity-50">
                 Save password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete login Modal */}
+      {deleteUser && (
+        <div className="fixed inset-0 z-50 bg-foreground/40 flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-label={`Delete login ${deleteUser.username}`} className="bg-card rounded-2xl border max-w-sm w-full p-6 shadow-xl">
+            <h3 className="font-display text-2xl break-words">Delete login {deleteUser.username}?</h3>
+            <p className="mt-2 text-sm">{deleteUser.fullName} · {deleteUser.roleName}</p>
+            <p className="mt-2 text-sm text-muted-foreground">This person is signed out and cannot sign in again. Orders and bills they made stay. You cannot undo this.</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button disabled={deleteStaffUser.isPending} onClick={() => setDeleteUser(null)} className="rounded-lg border px-4 py-2 text-sm">Keep login</button>
+              <button disabled={deleteStaffUser.isPending} onClick={() => deleteStaffUser.mutate(deleteUser.id)} data-testid="button-confirm-delete-user" className="rounded-lg bg-destructive text-destructive-foreground px-4 py-2 text-sm font-medium disabled:opacity-50">
+                {deleteStaffUser.isPending ? "Deleting..." : "Delete login"}
               </button>
             </div>
           </div>
